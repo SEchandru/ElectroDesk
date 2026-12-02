@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: electrodesk
+      POSTGRES_PASSWORD: electrodesk_dev_password
+      POSTGRES_DB: electrodesk
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://electrodesk:electrodesk_dev_password@postgres:5432/electrodesk
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+    volumes:
+      - uploads:/app/storage/uploads
+
+volumes:
+  pgdata:
+  uploads:
