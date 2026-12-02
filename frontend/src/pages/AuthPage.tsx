@@ -10,21 +10,25 @@ export const AuthPage: React.FC = () => {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg("");
     setBusy(true);
     try {
       if (mode === "login") {
-        await login(email, password);
+        await login(email.trim(), password);
         toast("Signed in to ElectroDesk", "success");
       } else {
-        await register(email, fullName, password);
+        await register(email.trim(), fullName.trim(), password);
         toast("ElectroDesk workspace created", "success");
       }
     } catch (err: any) {
-      toast(err.message || "Authentication failed", "error");
+      const msg = err?.message || "Authentication failed";
+      setErrorMsg(msg);
+      toast(msg, "error");
     } finally {
       setBusy(false);
     }
@@ -111,6 +115,11 @@ export const AuthPage: React.FC = () => {
                   className="mt-1"
                 />
               </div>
+              {errorMsg && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-400">
+                  {errorMsg}
+                </div>
+              )}
               <Button type="submit" className="w-full" disabled={busy}>
                 {busy ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account"}
               </Button>
@@ -119,7 +128,10 @@ export const AuthPage: React.FC = () => {
               {mode === "login" ? "New to ElectroDesk?" : "Already have an account?"}{" "}
               <button
                 type="button"
-                onClick={() => setMode(mode === "login" ? "register" : "login")}
+                onClick={() => {
+                  setErrorMsg("");
+                  setMode(mode === "login" ? "register" : "login");
+                }}
                 className="font-medium text-sky-400 hover:underline"
               >
                 {mode === "login" ? "Create an account" : "Sign in"}

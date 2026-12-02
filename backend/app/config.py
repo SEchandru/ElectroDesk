@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+DEFAULT_DB_PATH = Path("/tmp/electrodesk.db") if IS_VERCEL else (BASE_DIR / "electrodesk.db")
+DEFAULT_UPLOAD_DIR = Path("/tmp/electrodesk_uploads") if IS_VERCEL else (BASE_DIR / "storage" / "uploads")
 
 
 class Settings(BaseSettings):
@@ -21,8 +24,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
 
-    # Database: PostgreSQL in production, local SQLite fallback when DATABASE_URL is unset
-    DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'electrodesk.db').as_posix()}"
+    # Database: PostgreSQL in production, SQLite fallback (/tmp on Vercel serverless)
+    DATABASE_URL: str = f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
 
     # Security & JWT
     SECRET_KEY: str = "electrodesk-dev-secret-change-in-production-min-32-chars"
@@ -33,7 +36,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 
     # File storage
-    UPLOAD_DIR: str = str(BASE_DIR / "storage" / "uploads")
+    UPLOAD_DIR: str = str(DEFAULT_UPLOAD_DIR)
     MAX_UPLOAD_SIZE_MB: int = 25
 
     # Rate limiting

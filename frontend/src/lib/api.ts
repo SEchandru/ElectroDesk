@@ -12,6 +12,26 @@ export function setToken(token: string | null): void {
   }
 }
 
+function formatErrorDetail(detail: any, fallback: string): string {
+  if (!detail) return fallback;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map((item) => {
+      if (typeof item === "string") return item;
+      const loc = Array.isArray(item?.loc)
+        ? item.loc.filter((x: any) => x !== "body").join(".")
+        : "";
+      const m = item?.msg || JSON.stringify(item);
+      return loc ? `${loc}: ${m}` : m;
+    });
+    return parts.join("; ") || fallback;
+  }
+  if (typeof detail === "object") {
+    return detail.message || detail.msg || JSON.stringify(detail);
+  }
+  return String(detail);
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {}
@@ -25,28 +45,50 @@ export async function apiRequest<T = any>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      "Cannot reach ElectroDesk backend API. Ensure the backend server is running or VITE_API_URL is configured."
+    );
+  }
+
+  const contentType = res.headers.get("content-type") || "";
 
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
-    try {
-      const errData = await res.json();
-      msg = errData.detail || errData.message || msg;
-    } catch {
+    if (contentType.includes("application/json")) {
+      try {
+        const errData = await res.json();
+        msg = formatErrorDetail(errData.detail ?? errData.message, msg);
+      } catch {
+        // fallback to status code message
+      }
+    } else {
       const txt = await res.text();
-      if (txt) msg = txt;
+      if (txt && (contentType.includes("text/html") || txt.trimStart().startsWith("<"))) {
+        msg = `Backend API returned HTML (${res.status}). Check that the backend API route (/api) or VITE_API_URL is deployed.`;
+      } else if (txt) {
+        msg = txt.slice(0, 220);
+      }
     }
     throw new Error(msg);
   }
 
-  const contentType = res.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     return (await res.json()) as T;
   }
-  return (await res.text()) as unknown as T;
+  const textBody = await res.text();
+  if (contentType.includes("text/html") || textBody.trimStart().startsWith("<")) {
+    throw new Error(
+      "Backend API returned HTML instead of JSON. Configure the /api backend or VITE_API_URL."
+    );
+  }
+  return textBody as unknown as T;
 }
 
 export async function downloadBlob(
@@ -67,7 +109,7 @@ export async function downloadBlob(
     let msg = `Download failed (${res.status})`;
     try {
       const err = await res.json();
-      msg = err.detail || msg;
+      msg = formatErrorDetail(err.detail ?? err.message, msg);
     } catch {
       // ignore
     }

@@ -160,6 +160,13 @@ def test_projects_and_isolation(client: TestClient):
     h1 = _register_and_headers(client, "eng1@example.com")
     h2 = _register_and_headers(client, "eng2@example.com")
 
+    # Test long password (>72 bytes) and whitespace-trimmed email
+    long_pw = "A" * 90 + "1!"
+    r_long = client.post("/api/auth/register", json={"email": "  longpw@example.com ", "full_name": "Long PW", "password": long_pw})
+    assert r_long.status_code == 201, r_long.text
+    r_login = client.post("/api/auth/login", json={"email": "longpw@example.com", "password": long_pw})
+    assert r_login.status_code == 200, r_login.text
+
     p = client.post("/api/projects", headers=h1, json={"name": "Mini UPS for WiFi Router", "description": "12V backup"}).json()
     pid = p["id"]
 

@@ -22,15 +22,22 @@ settings = get_settings()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 
-def hash_password(password: str) -> str:
+def _normalize_pw_bytes(password: str) -> bytes:
     pw_bytes = password.encode("utf-8")
+    # bcrypt enforces a 72-byte limit; pre-hash longer passwords deterministically
+    if len(pw_bytes) > 72:
+        return hashlib.sha256(pw_bytes).hexdigest().encode("ascii")
+    return pw_bytes
+
+
+def hash_password(password: str) -> str:
     salt = bcrypt.gensalt(rounds=12)
-    return bcrypt.hashpw(pw_bytes, salt).decode("utf-8")
+    return bcrypt.hashpw(_normalize_pw_bytes(password), salt).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:
-        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        return bcrypt.checkpw(_normalize_pw_bytes(plain_password), hashed_password.encode("utf-8"))
     except Exception:
         return False
 
