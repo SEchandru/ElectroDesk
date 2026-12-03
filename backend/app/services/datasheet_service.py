@@ -6,9 +6,6 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import pypdf
-import pdfplumber
-
 from ..config import get_settings
 from .llm_provider import (
     LLMProvider,
@@ -63,6 +60,8 @@ def extract_pdf_pages(file_path: Path) -> Tuple[List[Dict[str, Any]], str, str]:
     pages: List[Dict[str, Any]] = []
 
     try:
+        import pypdf
+
         reader = pypdf.PdfReader(str(file_path))
         for idx, page in enumerate(reader.pages, start=1):
             txt = page.extract_text() or ""
@@ -74,6 +73,8 @@ def extract_pdf_pages(file_path: Path) -> Tuple[List[Dict[str, Any]], str, str]:
     empty_pages = [p["page_number"] for p in pages if len(p["text"]) < 30]
     if not pages or len(empty_pages) > 0:
         try:
+            import pdfplumber
+
             with pdfplumber.open(str(file_path)) as pdf:
                 if not pages:
                     for idx, p in enumerate(pdf.pages, start=1):

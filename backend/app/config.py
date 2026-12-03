@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
-DEFAULT_DB_PATH = Path("/tmp/electrodesk.db") if IS_VERCEL else (BASE_DIR / "electrodesk.db")
-DEFAULT_UPLOAD_DIR = Path("/tmp/electrodesk_uploads") if IS_VERCEL else (BASE_DIR / "storage" / "uploads")
+IS_VERCEL = bool(
+    os.environ.get("VERCEL")
+    or os.environ.get("VERCEL_ENV")
+    or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    or not os.access(BASE_DIR, os.W_OK)
+)
+TMP_DIR = Path(tempfile.gettempdir())
+DEFAULT_DB_PATH = (TMP_DIR / "electrodesk.db") if IS_VERCEL else (BASE_DIR / "electrodesk.db")
+DEFAULT_UPLOAD_DIR = (TMP_DIR / "electrodesk_uploads") if IS_VERCEL else (BASE_DIR / "storage" / "uploads")
 
 
 class Settings(BaseSettings):
