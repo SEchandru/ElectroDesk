@@ -123,6 +123,8 @@ async def process_bom_background(
         counts = {"GREEN": 0, "YELLOW": 0, "ORANGE": 0, "RED": 0, "GRAY": 0}
         total = max(len(rows), 1)
         now = datetime.now(timezone.utc)
+        listings_cache: Dict[str, List[Dict[str, Any]]] = {}
+        alt_cache: Dict[str, List[Dict[str, Any]]] = {}
 
         for idx, raw_row in enumerate(rows, start=1):
             mapped = _extract_mapped_row(raw_row, mapping, idx)
@@ -152,9 +154,12 @@ async def process_bom_background(
             comp = db.query(Component).filter(Component.part_number.ilike(pn)).first()
             lc_rec = db.query(LifecycleRecord).filter(LifecycleRecord.part_number.ilike(pn)).first()
 
-            listings = await get_india_supplier_listings(
-                pn, mouser_key=mouser_key, digikey_id=digikey_id, digikey_secret=digikey_secret
-            )
+            pn_key = pn.upper()
+            if pn_key not in listings_cache:
+                listings_cache[pn_key] = await get_india_supplier_listings(
+                    pn, mouser_key=mouser_key, digikey_id=digikey_id, digikey_secret=digikey_secret
+                )
+            listings = listings_cache[pn_key]
             verified_in_stock = [l for l in listings if l["is_verified_api"] and l["stock_status"] == "In stock"]
             api_lifecycles = [l.get("lifecycle_status") for l in listings if l.get("lifecycle_status")]
 
@@ -211,17 +216,19 @@ async def process_bom_background(
                 )
 
             if risk in ("RED", "ORANGE", "YELLOW") and comp:
-                rep_res = await find_ic_replacements(db, comp.part_number)
-                alternatives = [
-                    {
-                        "part_number": r["suggested_replacement"],
-                        "manufacturer": r["manufacturer"],
-                        "classification": r["classification"],
-                        "lifecycle_status": r["lifecycle_status"],
-                        "confidence": r["confidence_level"],
-                    }
-                    for r in (rep_res.get("recommendations") or [])[:3]
-                ]
+                if comp.part_number not in alt_cache:
+                    rep_res = await find_ic_replacements(db, comp.part_number)
+                    alt_cache[comp.part_number] = [
+                        {
+                            "part_number": r["suggested_replacement"],
+                            "manufacturer": r["manufacturer"],
+                            "classification": r["classification"],
+                            "lifecycle_status": r["lifecycle_status"],
+                            "confidence": r["confidence_level"],
+                        }
+                        for r in (rep_res.get("recommendations") or [])[:3]
+                    ]
+                alternatives = alt_cache[comp.part_number]
 
             source_links = [{"supplier": l["supplier_name"], "url": l["product_url"], "status": l["stock_status"]} for l in listings]
 

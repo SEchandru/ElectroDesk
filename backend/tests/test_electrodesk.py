@@ -133,6 +133,66 @@ def test_electronics_calculations(client: TestClient):
     r = client.post("/api/calculators/run", json={"calc_type": "led_resistor", "inputs": {"supply_voltage": 1.5, "led_forward_voltage": 3.3, "led_current": 20}})
     assert r.status_code == 400
 
+    # RC Low-pass vs High-pass distinctness & formula verification (1kOhm, 100nF -> fc ≈ 1591.55 Hz)
+    r_lp = client.post("/api/calculators/run", json={
+        "calc_type": "rc_lowpass",
+        "inputs": {"resistance": 1, "resistance_unit": "kOhm", "capacitance": 100, "capacitance_unit": "nF"},
+    })
+    r_hp = client.post("/api/calculators/run", json={
+        "calc_type": "rc_highpass",
+        "inputs": {"resistance": 1, "resistance_unit": "kOhm", "capacitance": 100, "capacitance_unit": "nF"},
+    })
+    assert r_lp.status_code == 200 and r_hp.status_code == 200
+    assert r_lp.json()["calc_type"] == "rc_lowpass"
+    assert r_hp.json()["calc_type"] == "rc_highpass"
+    assert "High-Pass" in r_hp.json()["title"]
+    assert pytest.approx(r_lp.json()["outputs"]["cutoff_frequency_Hz"], rel=1e-3) == 1591.5494
+
+    # Resistor 6-band + value-to-color + E-series
+    r6 = client.post("/api/calculators/run", json={
+        "calc_type": "resistor_color_to_value",
+        "inputs": {"bands": ["brown", "black", "black", "brown", "brown", "red"]},
+    })
+    assert r6.status_code == 200
+    assert r6.json()["outputs"]["resistance_Ohm"] == 1000.0
+    assert r6.json()["outputs"]["tempco_ppm_k"] == 50
+
+    r_enc = client.post("/api/calculators/run", json={
+        "calc_type": "resistor_value_to_color",
+        "inputs": {"resistance": 4700, "band_count": 4, "tolerance_pct": 5},
+    })
+    assert r_enc.status_code == 200
+    assert r_enc.json()["outputs"]["bands"] == ["yellow", "violet", "red", "gold"]
+
+    # Battery runtime (mA draw) & PCB dimension unit conversion (mil <-> mm)
+    r_br = client.post("/api/calculators/run", json={
+        "calc_type": "battery_runtime",
+        "inputs": {"chemistry": "lifepo4", "capacity_mah": 3000, "load_current_ma": 100},
+    })
+    assert r_br.status_code == 200
+    assert r_br.json()["outputs"]["theoretical_runtime_hr"] == 30.0
+    assert r_br.json()["outputs"]["practical_runtime_hr"] < 30.0
+
+    r_pcb_u = client.post("/api/calculators/run", json={
+        "calc_type": "unit_convert",
+        "inputs": {"quantity": "pcb_dimension", "value": 100, "from_unit": "mil", "to_unit": "mm"},
+    })
+    assert r_pcb_u.status_code == 200
+    assert pytest.approx(r_pcb_u.json()["outputs"]["converted_value"], rel=1e-4) == 2.54
+
+    # Pull-up, Voltage divider, ADC scaling, Buck/Boost, LDO thermal
+    r_pu = client.post("/api/calculators/run", json={
+        "calc_type": "pullup_resistor",
+        "inputs": {"v_cc": 3.3, "v_ih_min": 2.31, "v_ol_max": 0.4, "i_ol_max_ma": 3.0, "input_leakage_ua": 10, "bus_capacitance_pf": 100, "max_rise_time_ns": 1000},
+    })
+    assert r_pu.status_code == 200 and r_pu.json()["outputs"]["window_valid"] is True
+
+    r_adc = client.post("/api/calculators/run", json={
+        "calc_type": "adc_scaling",
+        "inputs": {"v_in_max": 15.0, "v_adc_ref": 3.3, "adc_bits": 12, "r_bottom_kohm": 10.0},
+    })
+    assert r_adc.status_code == 200 and r_adc.json()["outputs"]["full_scale_input_V"] >= 14.5
+
 
 def test_pcb_calculations(client: TestClient):
     # IPC-2221 trace width external vs internal (internal must be wider than external for same current/dT)
@@ -155,6 +215,25 @@ def test_pcb_calculations(client: TestClient):
     assert r_imp.status_code == 200
     assert 35.0 < r_imp.json()["outputs"]["z0_Ohm"] < 70.0
 
+    # Differential microstrip, via current, annular ring, clearance, pcb power dissipation
+    r_diff = client.post("/api/calculators/pcb/run", json={
+        "calc_type": "impedance",
+        "inputs": {"topology": "diff_microstrip", "dielectric_er": 4.4, "trace_width_mm": 0.25, "dielectric_height_mm": 0.2, "copper_oz": 1.0, "trace_spacing_mm": 0.15},
+    })
+    assert r_diff.status_code == 200 and r_diff.json()["outputs"]["differential_zdiff_Ohm"] > 50.0
+
+    r_ar_fail = client.post("/api/calculators/pcb/run", json={
+        "calc_type": "annular_ring",
+        "inputs": {"pad_diameter_mm": 0.4, "finished_hole_mm": 0.3, "drill_wander_mm": 0.05},
+    })
+    assert r_ar_fail.status_code == 200 and r_ar_fail.json()["outputs"]["ipc_class2_compliant"] is False
+
+    r_pwr = client.post("/api/calculators/pcb/run", json={
+        "calc_type": "pcb_power_dissipation",
+        "inputs": {"board_area_cm2": 25.0, "max_temp_rise_c": 20.0, "dissipating_sides": 2},
+    })
+    assert r_pwr.status_code == 200 and r_pwr.json()["outputs"]["max_dissipation_W"] > 0
+
 
 def test_projects_and_isolation(client: TestClient):
     h1 = _register_and_headers(client, "eng1@example.com")
@@ -173,6 +252,10 @@ def test_projects_and_isolation(client: TestClient):
     # User 2 must NOT see User 1's project
     r_forbid = client.get(f"/api/projects/{pid}", headers=h2)
     assert r_forbid.status_code == 404
+
+    # Update & archive project
+    r_upd = client.put(f"/api/projects/{pid}", headers=h1, json={"name": "Mini UPS v2", "status": "archived"})
+    assert r_upd.status_code == 200 and r_upd.json()["name"] == "Mini UPS v2" and r_upd.json()["status"] == "archived"
 
 
 def test_datasheet_reader_and_qa(client: TestClient):
@@ -207,6 +290,20 @@ def test_datasheet_reader_and_qa(client: TestClient):
     assert qa2.status_code == 200
     assert qa2.json()["found"] is False
 
+    # Persisted Q&A history check
+    hist = client.get(f"/api/datasheets/{ds1['id']}/history", headers=h1)
+    assert hist.status_code == 200 and len(hist.json()) == 2
+
+    # Scanned (blank image/empty text) PDF upload -> gracefully flags scanned_needs_ocr
+    buf_scan = io.BytesIO()
+    c_scan = canvas.Canvas(buf_scan, pagesize=letter)
+    c_scan.rect(100, 500, 200, 100, fill=1)
+    c_scan.showPage()
+    c_scan.save()
+    r_scan = client.post("/api/datasheets/upload", headers=h1, files={"file": ("scanned_ic.pdf", buf_scan.getvalue(), "application/pdf")})
+    assert r_scan.status_code == 201
+    assert r_scan.json()["extraction_method"] == "scanned_needs_ocr"
+
     # Compare 2 datasheets
     cmp_r = client.post("/api/datasheets/compare", headers=h1, json={"datasheet_ids": [ds1["id"], ds2["id"]]})
     assert cmp_r.status_code == 200
@@ -231,6 +328,18 @@ def test_component_finder_and_ic_replacement(client: TestClient):
     rep_unk = client.post("/api/components/replace", json={"part_number": "NONEXISTENT_IC_9999"})
     assert rep_unk.status_code == 200
     assert rep_unk.json()["verified"] is False
+
+    # Specification search filter & MOSFET TO-220 family replacement
+    r_spec = client.get("/api/components/search?category=MOSFET&min_voltage_v=50")
+    assert r_spec.status_code == 200
+    assert any(m["part_number"] == "IRLZ44N" for m in r_spec.json()["matches"])
+
+    rep_mos = client.post("/api/components/replace", json={"part_number": "IRLZ44N"})
+    assert rep_mos.status_code == 200
+    assert any(
+        x["suggested_replacement"] == "STP55NF06L" and "Pin-compatible" in x["classification"]
+        for x in rep_mos.json()["recommendations"]
+    )
 
 
 def test_mcu_pin_planner_conflicts_and_exports(client: TestClient):
@@ -263,6 +372,20 @@ def test_mcu_pin_planner_conflicts_and_exports(client: TestClient):
         })
         assert exp.status_code == 200
         assert len(exp.content) > 20
+
+    # STM32F103 EXTI line conflict (PA0 + PB0 both EXTI0) and USB+CAN conflict
+    res_stm = client.post("/api/mcu/validate", json={
+        "mcu_code": "STM32F103",
+        "options": {"usb_enabled": True},
+        "assignments": [
+            {"pin_number": 10, "peripheral_type": "EXTI", "peripheral_instance": "EXTI", "signal_name": "EXTI_PA0", "direction": "INPUT"},
+            {"pin_number": 18, "peripheral_type": "EXTI", "peripheral_instance": "EXTI", "signal_name": "EXTI_PB0", "direction": "INPUT"},
+            {"pin_number": 45, "peripheral_type": "CAN", "peripheral_instance": "CAN1", "signal_name": "CAN_RX_REMAP", "direction": "INPUT"},
+        ],
+    })
+    assert res_stm.status_code == 200
+    assert res_stm.json()["has_conflicts"] is True
+    assert res_stm.json()["summary"]["red"] == 3
 
 
 def test_bom_analyzer_csv_xlsx_and_exports(client: TestClient):
@@ -317,6 +440,41 @@ def test_bom_analyzer_csv_xlsx_and_exports(client: TestClient):
     )
     assert up_xlsx.status_code == 202
 
+    # Missing part number column + duplicate part numbers in CSV BOM
+    dup_csv = (
+        "Designator,Mfg\n"
+        "C1,Murata\n"
+        "C2,Murata\n"
+    ).encode("utf-8")
+    up_missing = client.post("/api/bom/upload", headers=h1, files={"file": ("missing_mpn.csv", dup_csv, "text/csv")})
+    assert up_missing.status_code == 202
+    mid = up_missing.json()["id"]
+    for _ in range(10):
+        mdet = client.get(f"/api/bom/{mid}", headers=h1).json()
+        if mdet["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.2)
+    assert mdet["status"] == "completed"
+    assert mdet["gray_count"] == 2
+
+    # Duplicate part numbers in BOM
+    dup_pn_csv = (
+        "RefDes,Part Number,Qty\n"
+        "U1,AMS1117-3.3,1\n"
+        "U2,AMS1117-3.3,1\n"
+        "U3,SPX1117M3-L-3-3,1\n"
+    ).encode("utf-8")
+    up_dup = client.post("/api/bom/upload", headers=h1, files={"file": ("dup_bom.csv", dup_pn_csv, "text/csv")})
+    assert up_dup.status_code == 202
+    did = up_dup.json()["id"]
+    for _ in range(10):
+        ddet = client.get(f"/api/bom/{did}", headers=h1).json()
+        if ddet["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.2)
+    assert ddet["status"] == "completed"
+    assert ddet["total_items"] == 3 and ddet["red_count"] == 1 and ddet["yellow_count"] == 2
+
 
 def test_global_assistant(client: TestClient):
     h1 = _register_and_headers(client, "eng1@example.com")
@@ -329,3 +487,10 @@ def test_global_assistant(client: TestClient):
     assert len(body["warnings"]) >= 1
     assert len(body["calculations"]) >= 1
     assert "3.3V" in body["warnings"][0]
+
+    r_vd = client.post("/api/assistant/ask", headers=h1, json={
+        "message": "Calculate voltage divider 12V with 10kOhm and 5kOhm",
+        "context_module": "calculators",
+    })
+    assert r_vd.status_code == 200
+    assert any(c["calc_type"] == "voltage_divider" for c in r_vd.json()["calculations"])

@@ -15,4 +15,15 @@ describe("ElectroDesk Calculator Schemas", () => {
     expect(Object.keys(UNIT_CONVERTER_OPTIONS).length).toBe(12);
     expect(UNIT_CONVERTER_OPTIONS.temperature).toEqual(["C", "F", "K"]);
   });
+
+  it("includes all 11 basic electronics tools and 10 battery calculations", () => {
+    const basic = ELECTRONICS_CALCULATORS.filter((c) => c.category === "Basic Electronics");
+    const battery = ELECTRONICS_CALCULATORS.filter((c) => c.category === "Battery Calculations");
+    const power = ELECTRONICS_CALCULATORS.filter((c) => c.category === "Power Supply");
+    const embedded = ELECTRONICS_CALCULATORS.filter((c) => c.category === "Embedded Circuits");
+    expect(basic.length).toBe(11);
+    expect(battery.length).toBe(10);
+    expect(power.length).toBe(8);
+    expect(embedded.length).toBe(12);
+  });
 });

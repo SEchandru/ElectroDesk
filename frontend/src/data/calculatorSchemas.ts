@@ -266,6 +266,27 @@ export const ELECTRONICS_CALCULATORS: CalcDefinition[] = [
     ],
   },
   {
+    id: "battery_runtime",
+    category: "Battery Calculations",
+    title: "Estimated Battery Runtime (mA Load)",
+    description: "Estimate theoretical vs practical runtime from mAh capacity and DC current draw.",
+    fields: [
+      {
+        key: "chemistry", label: "Chemistry", type: "select", defaultValue: "li-ion",
+        options: [
+          { value: "li-ion", label: "Li-ion (3.7V nom)" },
+          { value: "lipo", label: "LiPo (3.7V nom)" },
+          { value: "lifepo4", label: "LiFePO4 (3.2V nom)" },
+          { value: "lead-acid", label: "Lead-Acid (12V nom)" },
+        ],
+      },
+      { key: "capacity_mah", label: "Battery Capacity (mAh)", type: "number", defaultValue: "2600" },
+      { key: "load_current_ma", label: "Average Load Current (mA)", type: "number", defaultValue: "85" },
+      { key: "converter_efficiency", label: "Regulator Efficiency (0-1)", type: "number", defaultValue: "0.90" },
+      { key: "usable_dod", label: "Usable DoD (0-1)", type: "number", defaultValue: "0.85" },
+    ],
+  },
+  {
     id: "dc_load_power",
     category: "Battery Calculations",
     title: "DC Duty-Cycled Load Consumption",

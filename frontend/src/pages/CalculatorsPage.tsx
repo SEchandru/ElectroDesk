@@ -43,6 +43,7 @@ export const CalculatorsPage: React.FC = () => {
   const [bandCount, setBandCount] = useState<3 | 4 | 5 | 6>(4);
   const [bands, setBands] = useState<string[]>(["brown", "black", "red", "gold", "brown", "brown"]);
   const [encodeOhms, setEncodeOhms] = useState("4700");
+  const [encodeTol, setEncodeTol] = useState("5");
 
   // Unit Converter state
   const [ucQuantity, setUcQuantity] = useState("capacitance");
@@ -96,6 +97,15 @@ export const CalculatorsPage: React.FC = () => {
         body: JSON.stringify({ calc_type: calcType, inputs: cleaned }),
       });
       setResult(res);
+      if (calcType === "resistor_value_to_color" && Array.isArray(res?.outputs?.bands)) {
+        setBands((prev) => {
+          const next = [...prev];
+          res.outputs.bands.forEach((b: string, i: number) => {
+            if (i < next.length) next[i] = b;
+          });
+          return next;
+        });
+      }
       apiRequest<any[]>("/api/calculators/history").then(setHistory).catch(() => {});
     } catch (err: any) {
       toast(err.message, "error");
@@ -248,12 +258,27 @@ export const CalculatorsPage: React.FC = () => {
                       onChange={(e) => setEncodeOhms(e.target.value)}
                       placeholder="Resistance in Ohm"
                     />
+                    {bandCount >= 4 && (
+                      <Select
+                        value={encodeTol}
+                        onChange={(e) => setEncodeTol(e.target.value)}
+                        className="w-24 text-xs shrink-0"
+                      >
+                        <option value="5">±5%</option>
+                        <option value="1">±1%</option>
+                        <option value="2">±2%</option>
+                        <option value="0.5">±0.5%</option>
+                        <option value="0.1">±0.1%</option>
+                        <option value="10">±10%</option>
+                      </Select>
+                    )}
                     <Button
                       variant="outline"
                       onClick={() =>
                         executeCalc("resistor_value_to_color", {
                           resistance: Number(encodeOhms),
                           band_count: bandCount,
+                          tolerance_pct: Number(encodeTol),
                         })
                       }
                     >

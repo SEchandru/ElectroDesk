@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { GitCompare, AlertTriangle, CheckCircle2, XCircle, ExternalLink } from "lucide-react";
+import { GitCompare, AlertTriangle, CheckCircle2, XCircle, ExternalLink, BookmarkPlus } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, useToast } from "../components/ui";
 
@@ -9,12 +9,19 @@ export const ReplacementFinderPage: React.FC = () => {
   const [manufacturer, setManufacturer] = useState("");
   const [application, setApplication] = useState("3.3V IoT rail");
   const [datasheetId, setDatasheetId] = useState("");
+  const [minVoltageV, setMinVoltageV] = useState("");
+  const [minCurrentMa, setMinCurrentMa] = useState("");
+  const [preferredPkg, setPreferredPkg] = useState("");
+  const [minTempC, setMinTempC] = useState("");
   const [datasheets, setDatasheets] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [saveProjectId, setSaveProjectId] = useState("");
   const [result, setResult] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     apiRequest<any[]>("/api/datasheets").then(setDatasheets).catch(() => {});
+    apiRequest<any[]>("/api/projects").then(setProjects).catch(() => {});
   }, []);
 
   const runAnalysis = async (e?: React.FormEvent, customPn?: string) => {
@@ -23,6 +30,12 @@ export const ReplacementFinderPage: React.FC = () => {
     if (!pn) return;
     setLoading(true);
     try {
+      const reqSpecs: Record<string, any> = {};
+      if (minVoltageV) reqSpecs.min_voltage_v = Number(minVoltageV);
+      if (minCurrentMa) reqSpecs.min_current_ma = Number(minCurrentMa);
+      if (preferredPkg.trim()) reqSpecs.preferred_package = preferredPkg.trim();
+      if (minTempC) reqSpecs.min_temp_max_c = Number(minTempC);
+
       const res = await apiRequest("/api/components/replace", {
         method: "POST",
         body: JSON.stringify({
@@ -30,6 +43,7 @@ export const ReplacementFinderPage: React.FC = () => {
           manufacturer,
           application,
           datasheet_id: datasheetId ? Number(datasheetId) : null,
+          required_specs: reqSpecs,
         }),
       });
       setResult(res);
@@ -37,6 +51,27 @@ export const ReplacementFinderPage: React.FC = () => {
       toast(err.message, "error");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveAltToProject = async (rec: any) => {
+    if (!saveProjectId) {
+      toast("Select a project to save this replacement candidate", "warning");
+      return;
+    }
+    try {
+      await apiRequest(`/api/projects/${saveProjectId}/components`, {
+        method: "POST",
+        body: JSON.stringify({
+          part_number: rec.suggested_replacement,
+          manufacturer: rec.manufacturer || "",
+          package: rec.package || "",
+          notes: `Replacement for ${rec.original_part}: ${rec.classification} (${rec.confidence_level} confidence)`,
+        }),
+      });
+      toast(`Saved ${rec.suggested_replacement} to project`, "success");
+    } catch (err: any) {
+      toast(err.message, "error");
     }
   };
 
@@ -107,6 +142,39 @@ export const ReplacementFinderPage: React.FC = () => {
             </Button>
           </form>
 
+          <div className="mt-3 grid gap-2 sm:grid-cols-4">
+            <Input
+              type="number"
+              step="any"
+              value={minVoltageV}
+              onChange={(e) => setMinVoltageV(e.target.value)}
+              placeholder="Req. Min Voltage Rating (V)"
+              className="text-xs"
+            />
+            <Input
+              type="number"
+              step="any"
+              value={minCurrentMa}
+              onChange={(e) => setMinCurrentMa(e.target.value)}
+              placeholder="Req. Min Current (mA)"
+              className="text-xs"
+            />
+            <Input
+              value={preferredPkg}
+              onChange={(e) => setPreferredPkg(e.target.value)}
+              placeholder="Preferred Package (e.g. SOT-223)"
+              className="text-xs"
+            />
+            <Input
+              type="number"
+              step="any"
+              value={minTempC}
+              onChange={(e) => setMinTempC(e.target.value)}
+              placeholder="Req. Max Temp >= (°C)"
+              className="text-xs"
+            />
+          </div>
+
           <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
             <span className="text-muted-foreground">Try:</span>
             {["AMS1117-3.3", "IRLZ44N", "MCP2551-I/SN", "SPX1117M3-L-3-3", "STM32F103C8T6", "DS1307ZN+"].map((p) => (
@@ -171,16 +239,35 @@ export const ReplacementFinderPage: React.FC = () => {
                             {rec.manufacturer} &bull; Package: {rec.package}
                           </p>
                         </div>
-                        {rec.datasheet_url && (
-                          <a
-                            href={rec.datasheet_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-sky-400 hover:underline"
-                          >
-                            Datasheet <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {rec.datasheet_url && (
+                            <a
+                              href={rec.datasheet_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-xs text-sky-400 hover:underline"
+                            >
+                              Datasheet <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                          {projects.length > 0 && (
+                            <div className="flex items-center gap-1.5">
+                              <Select
+                                value={saveProjectId}
+                                onChange={(e) => setSaveProjectId(e.target.value)}
+                                className="h-7 w-36 text-[11px]"
+                              >
+                                <option value="">Select Project...</option>
+                                {projects.map((p) => (
+                                  <option key={p.id} value={p.id}>{p.name}</option>
+                                ))}
+                              </Select>
+                              <Button size="sm" variant="outline" onClick={() => saveAltToProject(rec)}>
+                                <BookmarkPlus className="h-3.5 w-3.5" /> Save
+                              </Button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-4 text-xs">

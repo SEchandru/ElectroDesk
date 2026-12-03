@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..database import get_db
-from ..models import Datasheet, DatasheetExtract, Project, User, UserSetting
+from ..models import AIConversation, AIConversationMessage, Datasheet, DatasheetExtract, Project, User, UserSetting
 from ..security import decrypt_secret, get_current_user
 from ..services.datasheet_service import (
     answer_datasheet_question,
@@ -159,6 +159,35 @@ def get_datasheet(datasheet_id: int, current_user: User = Depends(get_current_us
     return _serialize_datasheet(ds, include_summary=True)
 
 
+@router.get("/{datasheet_id}/history")
+def get_datasheet_qa_history(datasheet_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ds = db.query(Datasheet).filter(Datasheet.id == datasheet_id, Datasheet.user_id == current_user.id).first()
+    if not ds:
+        raise HTTPException(status_code=404, detail="Datasheet not found")
+    conv = db.query(AIConversation).filter(
+        AIConversation.datasheet_id == ds.id,
+        AIConversation.user_id == current_user.id,
+        AIConversation.context_module == "datasheet_reader",
+    ).order_by(AIConversation.id.desc()).first()
+    if not conv:
+        return []
+    msgs = db.query(AIConversationMessage).filter(AIConversationMessage.conversation_id == conv.id).order_by(AIConversationMessage.id.asc()).all()
+    history = []
+    pending_q = None
+    for m in msgs:
+        if m.role == "user":
+            pending_q = m.content
+        elif m.role == "assistant" and pending_q is not None:
+            history.append({
+                "question": pending_q,
+                "answer": m.content,
+                "citations": m.citations_json or [],
+                "found": "not found in the uploaded datasheet" not in m.content.lower(),
+            })
+            pending_q = None
+    return history
+
+
 @router.post("/{datasheet_id}/ask")
 async def ask_datasheet(
     datasheet_id: int,
@@ -171,7 +200,27 @@ async def ask_datasheet(
         raise HTTPException(status_code=404, detail="Datasheet not found")
     chunks = db.query(DatasheetExtract).filter(DatasheetExtract.datasheet_id == ds.id).all()
     llm = _get_llm_for_user(db, current_user)
-    return await answer_datasheet_question(payload.question, ds.original_filename, chunks, llm)
+    res = await answer_datasheet_question(payload.question, ds.original_filename, chunks, llm)
+
+    conv = db.query(AIConversation).filter(
+        AIConversation.datasheet_id == ds.id,
+        AIConversation.user_id == current_user.id,
+        AIConversation.context_module == "datasheet_reader",
+    ).first()
+    if not conv:
+        conv = AIConversation(
+            user_id=current_user.id,
+            project_id=ds.project_id,
+            datasheet_id=ds.id,
+            title=f"Datasheet Q&A: {ds.part_number or ds.original_filename}",
+            context_module="datasheet_reader",
+        )
+        db.add(conv)
+        db.flush()
+    db.add(AIConversationMessage(conversation_id=conv.id, role="user", content=payload.question))
+    db.add(AIConversationMessage(conversation_id=conv.id, role="assistant", content=res["answer"], citations_json=res.get("citations", [])))
+    db.commit()
+    return res
 
 
 @router.post("/compare")
@@ -188,11 +237,28 @@ def compare_datasheets(
     if len(sheets) < 2:
         raise HTTPException(status_code=404, detail="Select at least 2 uploaded datasheets owned by your account.")
 
+    rows = [
+        {
+            "parameter": "Manufacturer",
+            "differs": len({d.manufacturer or "Unknown" for d in sheets}) > 1,
+            "values": [{"datasheet_id": d.id, "value": d.manufacturer or "Unknown", "page": 1} for d in sheets],
+        },
+        {
+            "parameter": "Category",
+            "differs": len({d.category for d in sheets}) > 1,
+            "values": [{"datasheet_id": d.id, "value": d.category, "page": 1} for d in sheets],
+        },
+        {
+            "parameter": "Package",
+            "differs": len({d.package or "Not specified" for d in sheets}) > 1,
+            "values": [{"datasheet_id": d.id, "value": d.package or "Not specified", "page": 1} for d in sheets],
+        },
+    ]
+
     spec_keys = [
         "operating_voltage", "maximum_voltage", "operating_current", "maximum_current",
         "power_rating", "operating_temperature", "pin_count", "package_type",
     ]
-    rows = []
     for key in spec_keys:
         vals = []
         for ds in sheets:
@@ -209,6 +275,34 @@ def compare_datasheets(
             "differs": len(distinct) > 1,
             "values": vals,
         })
+
+    # Include union of category-specific keys not already in general_specs
+    cat_keys: List[str] = []
+    for ds in sheets:
+        for k in ((ds.summary_json or {}).get("category_specs", {}) or {}).keys():
+            if k not in spec_keys and k not in cat_keys:
+                cat_keys.append(k)
+    for key in cat_keys:
+        vals = []
+        for ds in sheets:
+            cs = (ds.summary_json or {}).get("category_specs", {})
+            entry = cs.get(key, {})
+            val = entry.get("value", "—") if isinstance(entry, dict) else str(entry)
+            pg = entry.get("page") if isinstance(entry, dict) else None
+            vals.append({"datasheet_id": ds.id, "value": val, "page": pg})
+        distinct = {v["value"] for v in vals}
+        rows.append({
+            "parameter": key.replace("_", " ").title(),
+            "differs": len(distinct) > 1,
+            "values": vals,
+        })
+
+    iface_vals = [", ".join((d.summary_json or {}).get("interfaces", [])) or "None detected" for d in sheets]
+    rows.append({
+        "parameter": "Communication Interfaces",
+        "differs": len(set(iface_vals)) > 1,
+        "values": [{"datasheet_id": d.id, "value": iface_vals[i], "page": 1} for i, d in enumerate(sheets)],
+    })
 
     return {
         "datasheets": [_serialize_datasheet(d) for d in sheets],

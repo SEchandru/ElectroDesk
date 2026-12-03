@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..database import get_db
+from ..limiter import limiter
 from ..models import User, UserSetting
 from ..security import (
     create_access_token,
@@ -77,7 +78,8 @@ def _serialize_settings(us: UserSetting) -> dict:
 
 
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+@limiter.limit(get_settings().RATE_LIMIT_AUTH)
+def register(request: Request, payload: RegisterRequest, db: Session = Depends(get_db)):
     email = payload.email.lower().strip()
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=400, detail="An account with this email already exists.")
@@ -102,7 +104,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+@limiter.limit(get_settings().RATE_LIMIT_AUTH)
+def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)):
     email = payload.email.lower().strip()
     user = db.query(User).filter(User.email == email).first()
     if not user or not verify_password(payload.password, user.password_hash):

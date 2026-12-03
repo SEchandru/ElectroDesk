@@ -39,26 +39,51 @@ def _supplier_keys(db: Session, user: Optional[User]) -> tuple[str, str, str]:
 
 @router.get("/search")
 async def search_components(
-    q: str = Query(..., min_length=1, max_length=120),
+    q: str = Query("", max_length=120),
     category: str = Query("", max_length=80),
+    package: str = Query("", max_length=80),
+    lifecycle_status: str = Query("", max_length=40),
+    min_voltage_v: Optional[float] = Query(None),
+    min_current_ma: Optional[float] = Query(None),
     current_user: Optional[User] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
     term = q.strip()
-    query = db.query(Component).filter(
-        (Component.part_number.ilike(f"%{term}%"))
-        | (Component.name.ilike(f"%{term}%"))
-        | (Component.description.ilike(f"%{term}%"))
-        | (Component.manufacturer_name.ilike(f"%{term}%"))
-    )
+    query = db.query(Component)
+    if term:
+        query = query.filter(
+            (Component.part_number.ilike(f"%{term}%"))
+            | (Component.name.ilike(f"%{term}%"))
+            | (Component.description.ilike(f"%{term}%"))
+            | (Component.manufacturer_name.ilike(f"%{term}%"))
+        )
     if category:
-        query = query.filter(Component.category.ilike(f"%{category}%"))
+        query = query.filter(Component.category.ilike(f"%{category.strip()}%"))
+    if package:
+        query = query.filter(Component.package.ilike(f"%{package.strip()}%"))
+    if lifecycle_status:
+        query = query.filter(Component.lifecycle_status.ilike(lifecycle_status.strip()))
 
-    matches = query.limit(20).all()
+    candidates = query.limit(50).all()
+    matches = []
+    for c in candidates:
+        sp = c.specs or {}
+        if min_voltage_v is not None:
+            vmax = sp.get("vin_max_v") or sp.get("vds_max_v") or sp.get("vout_v")
+            if vmax is not None and float(vmax) < min_voltage_v:
+                continue
+        if min_current_ma is not None:
+            imax = sp.get("max_current_ma") or (float(sp["id_max_a"]) * 1000.0 if sp.get("id_max_a") else None)
+            if imax is not None and float(imax) < min_current_ma:
+                continue
+        matches.append(c)
+        if len(matches) >= 20:
+            break
+
     m_key, dk_id, dk_sec = _supplier_keys(db, current_user)
 
-    # Always provide India supplier lookup for the top query term (even if not in local reference catalog)
-    primary_pn = matches[0].part_number if matches else term
+    # Always provide India supplier lookup for the top query term or primary match
+    primary_pn = matches[0].part_number if matches else (term or "ESP32-WROOM-32")
     listings = await get_india_supplier_listings(primary_pn, mouser_key=m_key, digikey_id=dk_id, digikey_secret=dk_sec)
 
     alternatives = []

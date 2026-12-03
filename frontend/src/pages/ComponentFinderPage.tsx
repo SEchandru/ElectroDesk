@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Bookmark, ExternalLink, Search, AlertCircle } from "lucide-react";
 import { apiRequest } from "../lib/api";
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, useToast } from "../components/ui";
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, useToast } from "../components/ui";
 
 const QUICK_PARTS = ["ESP32-WROOM-32", "AMS1117-3.3", "LM2596", "IRLZ44N", "STM32F103C8T6", "SPX1117M3-L-3-3"];
 
@@ -10,16 +10,32 @@ export const ComponentFinderPage: React.FC = () => {
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get("q") || "ESP32-WROOM-32");
+  const [category, setCategory] = useState("");
+  const [lifecycle, setLifecycle] = useState("");
+  const [minVoltage, setMinVoltage] = useState("");
+  const [minCurrentMa, setMinCurrentMa] = useState("");
+  const [selectedMatchIdx, setSelectedMatchIdx] = useState(0);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
-  const runSearch = async (term: string) => {
+  const runSearch = async (term: string, opts?: { cat?: string; lc?: string; minV?: string; minI?: string }) => {
     const q = term.trim();
-    if (!q) return;
+    const cat = opts?.cat ?? category;
+    const lc = opts?.lc ?? lifecycle;
+    const mv = opts?.minV ?? minVoltage;
+    const mi = opts?.minI ?? minCurrentMa;
+    if (!q && !cat && !lc && !mv && !mi) return;
     setLoading(true);
-    setSearchParams({ q });
+    setSelectedMatchIdx(0);
+    if (q) setSearchParams({ q });
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (cat) params.set("category", cat);
+    if (lc) params.set("lifecycle_status", lc);
+    if (mv) params.set("min_voltage_v", mv);
+    if (mi) params.set("min_current_ma", mi);
     try {
-      const res = await apiRequest(`/api/components/search?q=${encodeURIComponent(q)}`);
+      const res = await apiRequest(`/api/components/search?${params.toString()}`);
       setData(res);
     } catch (err: any) {
       toast(err.message, "error");
@@ -54,7 +70,8 @@ export const ComponentFinderPage: React.FC = () => {
     }
   };
 
-  const primary = data?.matches?.[0];
+  const matches = data?.matches || [];
+  const primary = matches[selectedMatchIdx] || matches[0];
 
   const lifecycleTone = (s?: string) => {
     const low = (s || "").toLowerCase();
@@ -91,6 +108,41 @@ export const ComponentFinderPage: React.FC = () => {
               <Search className="h-4 w-4" /> {loading ? "Searching..." : "Search"}
             </Button>
           </form>
+
+          <div className="grid gap-2 sm:grid-cols-4">
+            <Select value={category} onChange={(e) => setCategory(e.target.value)} className="text-xs">
+              <option value="">All Categories</option>
+              <option value="Voltage Regulator">Voltage Regulator</option>
+              <option value="Microcontroller">Microcontroller</option>
+              <option value="Wireless MCU Module">Wireless MCU Module</option>
+              <option value="MOSFET">MOSFET</option>
+              <option value="Interface IC">Interface IC</option>
+              <option value="Battery Management">Battery Management</option>
+            </Select>
+            <Select value={lifecycle} onChange={(e) => setLifecycle(e.target.value)} className="text-xs">
+              <option value="">Any Lifecycle</option>
+              <option value="Active">Active</option>
+              <option value="NRND">NRND</option>
+              <option value="Obsolete">Obsolete</option>
+            </Select>
+            <Input
+              type="number"
+              step="any"
+              value={minVoltage}
+              onChange={(e) => setMinVoltage(e.target.value)}
+              placeholder="Min Max-Voltage (V)"
+              className="text-xs"
+            />
+            <Input
+              type="number"
+              step="any"
+              value={minCurrentMa}
+              onChange={(e) => setMinCurrentMa(e.target.value)}
+              placeholder="Min Current (mA)"
+              className="text-xs"
+            />
+          </div>
+
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="text-muted-foreground">Examples:</span>
             {QUICK_PARTS.map((p) => (
@@ -111,6 +163,25 @@ export const ComponentFinderPage: React.FC = () => {
 
       {data && (
         <div className="space-y-5">
+          {matches.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">Matches ({matches.length}):</span>
+              {matches.map((m: any, idx: number) => (
+                <button
+                  key={m.id || m.part_number}
+                  onClick={() => setSelectedMatchIdx(idx)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-mono transition-colors ${
+                    selectedMatchIdx === idx
+                      ? "border-sky-500 bg-sky-500/15 text-sky-300"
+                      : "border-border hover:bg-secondary/50"
+                  }`}
+                >
+                  {m.part_number}
+                </button>
+              ))}
+            </div>
+          )}
+
           {primary ? (
             <Card>
               <CardHeader>

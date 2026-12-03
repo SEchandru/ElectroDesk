@@ -274,7 +274,10 @@ def extract_structured_summary(pages: List[Dict[str, Any]], filename: str) -> Di
         cat_specs["sram"] = _find_with_page(pages, [r"(\d+\s*(?:KB|Kbytes)\s*(?:of\s*)?(?:SRAM|RAM))"]) or {"value": "Not found", "page": None}
         cat_specs["gpio_count"] = _find_with_page(pages, [r"(\d+\s*(?:GPIO|programmable\s+I/O))"]) or {"value": "Not found", "page": None}
         cat_specs["adc_resolution"] = _find_with_page(pages, [r"(\d+[- ]bit\s+ADC[^\n,.]{0,30})"]) or {"value": "Not found", "page": None}
-        cat_specs["communication_interfaces"] = {"value": ", ".join(interfaces) or "Not found", "page": 1}
+        cat_specs["uart_interfaces"] = _find_with_page(pages, [r"(\d+\s*x?\s*(?:UART|USART)[^\n,.]{0,25})"]) or {"value": "Present" if any(x in interfaces for x in ("UART", "USART")) else "Not found", "page": 1 if any(x in interfaces for x in ("UART", "USART")) else None}
+        cat_specs["spi_interfaces"] = _find_with_page(pages, [r"(\d+\s*x?\s*SPI[^\n,.]{0,25})"]) or {"value": "Present" if "SPI" in interfaces else "Not found", "page": 1 if "SPI" in interfaces else None}
+        cat_specs["i2c_interfaces"] = _find_with_page(pages, [r"(\d+\s*x?\s*(?:I2C|I²C)[^\n,.]{0,25})"]) or {"value": "Present" if any(x in interfaces for x in ("I2C", "I²C")) else "Not found", "page": 1 if any(x in interfaces for x in ("I2C", "I²C")) else None}
+        cat_specs["pwm_capabilities"] = _find_with_page(pages, [r"(\d+\s*(?:ch|channel|timer)[^\n,.]{0,20}PWM|PWM[^\n,.]{0,30})"]) or {"value": "Present" if "PWM" in interfaces else "Not found", "page": 1 if "PWM" in interfaces else None}
         cat_specs["operating_voltage"] = general_specs["operating_voltage"]
         cat_specs["package_and_pinout"] = general_specs["package_type"]
     elif category == "Voltage Regulator":
@@ -283,6 +286,7 @@ def extract_structured_summary(pages: List[Dict[str, Any]], filename: str) -> Di
         cat_specs["max_output_current"] = i_max_hit or {"value": "Not found", "page": None}
         cat_specs["dropout_voltage"] = _find_with_page(pages, [r"dropout\s+voltage[^\n:]*[:\s]+([0-9.]+\s*(?:mV|V))"]) or {"value": "Not found", "page": None}
         cat_specs["quiescent_current"] = _find_with_page(pages, [r"quiescent\s+current[^\n:]*[:\s]+([0-9.]+\s*(?:uA|mA))"]) or {"value": "Not found", "page": None}
+        cat_specs["efficiency"] = _find_with_page(pages, [r"(?:efficiency|peak\s+efficiency)[^\n:]*[:\s]+([0-9.]+\s*%)"]) or {"value": "Linear (Vout/Vin)" if "ldo" in full_text.lower() or "linear" in full_text.lower() else "Not found", "page": None}
         cat_specs["thermal_characteristics"] = _find_with_page(pages, [r"(?:RθJA|theta\s*JA|thermal\s+resistance)[^\n:]*[:\s]+([0-9.]+\s*°?C/W)"]) or {"value": "Not found", "page": None}
         cat_specs["protection_features"] = _find_with_page(pages, [r"((?:thermal\s+shutdown|current\s+limit|overcurrent|short[- ]circuit)[^\n.]{0,80})"]) or {"value": "Not found", "page": None}
         cat_specs["package_type"] = general_specs["package_type"]
@@ -299,14 +303,17 @@ def extract_structured_summary(pages: List[Dict[str, Any]], filename: str) -> Di
         cat_specs["accuracy"] = _find_with_page(pages, [r"accuracy[^\n:]*[:\s]+([^\n]{3,50})"]) or {"value": "Not found", "page": None}
         cat_specs["resolution"] = _find_with_page(pages, [r"resolution[^\n:]*[:\s]+([^\n]{3,50})"]) or {"value": "Not found", "page": None}
         cat_specs["operating_voltage"] = general_specs["operating_voltage"]
-        cat_specs["interface"] = {"value": ", ".join(interfaces) or "Not found", "page": 1}
+        cat_specs["interface"] = {"value": ", ".join(interfaces) or "Not found", "page": 1 if interfaces else None}
+        cat_specs["response_time"] = _find_with_page(pages, [r"(?:response\s+time|conversion\s+time|settling\s+time)[^\n:]*[:\s]+([^\n]{3,40})"]) or {"value": "Not found", "page": None}
         cat_specs["operating_temperature"] = general_specs["operating_temperature"]
+        cat_specs["calibration_requirements"] = _find_with_page(pages, [r"(?:calibration|factory\s+calibrated)[^\n:]*[:\s]*([^\n]{3,70})"]) or {"value": "Not found", "page": None}
     else:
         cat_specs = general_specs
 
-    # Extract section snippets for Absolute Max Ratings & Recommended Operating Conditions
+    # Extract section snippets for Absolute Max Ratings, Recommended Operating Conditions & Electrical Characteristics
     abs_max = []
     rec_op = []
+    elec_chars = []
     for p in pages:
         txt = p["text"]
         if re.search(r"absolute\s+maximum\s+ratings", txt, re.IGNORECASE):
@@ -319,6 +326,11 @@ def extract_structured_summary(pages: List[Dict[str, Any]], filename: str) -> Di
                 if any(k in ln.lower() for k in ("voltage", "current", "temperature", "frequency", "vdd", "vcc")):
                     rec_op.append({"line": ln.strip()[:160], "page": p["page_number"]})
             rec_op = rec_op[:8]
+        if re.search(r"electrical\s+characteristics", txt, re.IGNORECASE):
+            for ln in txt.splitlines():
+                if any(k in ln.lower() for k in ("v", "ma", "ua", "ohm", "mhz", "khz", "mv")):
+                    elec_chars.append({"line": ln.strip()[:160], "page": p["page_number"]})
+            elec_chars = elec_chars[:10]
 
     return {
         "component_name": comp_name,
@@ -331,6 +343,7 @@ def extract_structured_summary(pages: List[Dict[str, Any]], filename: str) -> Di
         "interfaces": interfaces,
         "absolute_max_ratings": abs_max,
         "recommended_operating_conditions": rec_op,
+        "electrical_characteristics": elec_chars,
     }
 
 

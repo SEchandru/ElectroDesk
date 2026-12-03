@@ -216,8 +216,8 @@ def run_calculation(calc_type: str, inputs: Dict[str, Any]) -> Dict[str, Any]:
         "pullup_resistor": _calc_pullup_resistor,
         "pulldown_resistor": _calc_pulldown_resistor,
         "rc_time_constant": _calc_rc_time_constant,
-        "rc_lowpass": _calc_rc_filter,
-        "rc_highpass": _calc_rc_filter,
+        "rc_lowpass": lambda inp: _calc_rc_filter({**inp, "filter_kind": "lowpass"}),
+        "rc_highpass": lambda inp: _calc_rc_filter({**inp, "filter_kind": "highpass"}),
         "mosfet_gate_resistor": _calc_mosfet_gate_resistor,
         "bjt_base_resistor": _calc_bjt_base_resistor,
         "relay_driver": _calc_relay_driver,
@@ -647,6 +647,8 @@ def _calc_battery_backup_time(inp: Dict[str, Any]) -> Dict[str, Any]:
     if not (0 < eff <= 1.0) or not (0 < dod <= 1.0):
         raise ValueError("Efficiency and usable DoD must be between 0 and 1.")
 
+    series_cells = max(1, int(round(v_nom / chem["nominal_v"]))) if inp.get("series_cells") in (None, "") else int(_require_pos(float(inp["series_cells"]), "Series cells"))
+    cutoff_v = float(inp.get("cutoff_voltage_v") or round(chem["cutoff_v"] * series_cells, 2))
     energy_wh = cap_ah * v_nom
     theoretical_hr = energy_wh / p_load
     usable_wh = energy_wh * dod * eff
@@ -658,11 +660,11 @@ def _calc_battery_backup_time(inp: Dict[str, Any]) -> Dict[str, Any]:
         "title": "Battery Backup Time",
         "formula": "t_theoretical = (Ah * V_nom) / P_load;   t_practical = (Ah * V_nom * DoD * eta) / P_load",
         "steps": [
-            f"Chemistry: {chem['label']} (cutoff {chem['cutoff_v']} V/cell)",
+            f"Chemistry: {chem['label']} (estimated pack cutoff {cutoff_v} V across {series_cells}S)",
             f"Total nominal energy = {cap_ah:.3g} Ah * {v_nom:.2f} V = {energy_wh:.2f} Wh",
             f"Theoretical runtime (100% DoD, 100% eff) = {theoretical_hr:.2f} hr",
             f"Practical usable energy (DoD={dod*100:.0f}%, eff={eff*100:.0f}%) = {usable_wh:.2f} Wh",
-            f"Practical estimated runtime = {practical_hr:.2f} hr ({practical_hr * 60:.0f} min)",
+            f"Practical estimated runtime @ {p_load:.2f} W load = {practical_hr:.2f} hr ({practical_hr * 60:.0f} min)",
         ],
         "outputs": {
             "total_energy_Wh": round(energy_wh, 2),
@@ -673,6 +675,8 @@ def _calc_battery_backup_time(inp: Dict[str, Any]) -> Dict[str, Any]:
             "assumed_dod": dod,
             "assumed_efficiency": eff,
             "cell_cutoff_V": chem["cutoff_v"],
+            "pack_cutoff_V": cutoff_v,
+            "load_power_W": round(p_load, 3),
         },
         "explanation": "Clearly separates ideal theoretical energy runtime from practical runtime accounting for BMS cutoff (DoD), voltage sag, and DC-DC converter efficiency.",
     }
@@ -806,7 +810,36 @@ def _calc_battery_c_rating(inp: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _calc_battery_runtime(inp: Dict[str, Any]) -> Dict[str, Any]:
-    return _calc_battery_backup_time(inp)
+    chem = _get_chem(inp.get("chemistry", "li-ion"))
+    cap_mah = _require_pos(float(inp.get("capacity_mah") or float(inp.get("capacity_ah", 2.5)) * 1000.0), "Battery capacity (mAh)")
+    load_ma = _require_pos(float(inp.get("load_current_ma") or float(inp.get("load_current_a", 0.1)) * 1000.0), "Load current (mA)")
+    eff = float(inp.get("converter_efficiency", chem["discharge_eff"]))
+    dod = float(inp.get("usable_dod", chem["dod"]))
+    if not (0 < eff <= 1.0) or not (0 < dod <= 1.0):
+        raise ValueError("Efficiency and usable DoD must be between 0 and 1.")
+
+    theoretical_hr = cap_mah / load_ma
+    practical_hr = (cap_mah * dod * eff) / load_ma
+    return {
+        "calc_type": "battery_runtime",
+        "category": "Battery Calculations",
+        "title": "Estimated Battery Runtime (Current Draw)",
+        "formula": "t_theoretical = mAh / I_load_mA;   t_practical = (mAh * DoD * eta) / I_load_mA",
+        "steps": [
+            f"Chemistry: {chem['label']} (cutoff {chem['cutoff_v']} V/cell, DoD={dod*100:.0f}%, eta={eff*100:.0f}%)",
+            f"Theoretical runtime = {cap_mah:.0f} mAh / {load_ma:.2f} mA = {theoretical_hr:.2f} hr",
+            f"Practical estimated runtime = {practical_hr:.2f} hr ({practical_hr * 60:.0f} min)",
+        ],
+        "outputs": {
+            "theoretical_runtime_hr": round(theoretical_hr, 2),
+            "practical_runtime_hr": round(practical_hr, 2),
+            "practical_runtime_days": round(practical_hr / 24.0, 2),
+            "assumed_dod": dod,
+            "assumed_efficiency": eff,
+            "cell_cutoff_V": chem["cutoff_v"],
+        },
+        "explanation": "Computes expected runtime from milliamp-hour capacity and average DC load current, distinguishing ideal vs practical BMS-limited duration.",
+    }
 
 
 def _calc_dc_load_power(inp: Dict[str, Any]) -> Dict[str, Any]:

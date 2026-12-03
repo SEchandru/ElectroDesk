@@ -7,12 +7,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 
 from .config import get_settings
 from .database import Base, SessionLocal, engine
+from .limiter import limiter
 from .routers import assistant, auth, bom, calculators, components, datasheets, mcu, projects
 from .services.component_service import seed_components_catalog
 from .services.mcu_planner_service import seed_mcu_database
@@ -24,7 +24,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("electrodesk")
 settings = get_settings()
-limiter = Limiter(key_func=get_remote_address, default_limits=[settings.RATE_LIMIT_DEFAULT])
 
 
 _init_lock = threading.Lock()

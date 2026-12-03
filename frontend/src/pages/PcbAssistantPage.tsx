@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { AlertTriangle, Layers, Copy } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, BookmarkPlus, Layers, Copy } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, useToast } from "../components/ui";
 import type { CalcDefinition } from "../data/calculatorSchemas";
@@ -137,6 +137,17 @@ const PCB_TOOLS: CalcDefinition[] = [
     ],
   },
   {
+    id: "pcb_power_dissipation",
+    category: "Stackup & Thermal",
+    title: "PCB Power Dissipation Capacity",
+    description: "Max passive power dissipation for a copper/board area and temp rise limit.",
+    fields: [
+      { key: "board_area_cm2", label: "Board / Copper Area (cm²)", type: "number", defaultValue: "25" },
+      { key: "max_temp_rise_c", label: "Max Allowable Temp Rise (°C)", type: "number", defaultValue: "20" },
+      { key: "dissipating_sides", label: "Dissipating Sides (1 or 2)", type: "number", defaultValue: "2" },
+    ],
+  },
+  {
     id: "annular_ring",
     category: "DFM & Rules",
     title: "Annular Ring & Breakout Check",
@@ -215,6 +226,29 @@ export const PcbAssistantPage: React.FC = () => {
   });
   const [result, setResult] = useState<any>(null);
   const [running, setRunning] = useState(false);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [saveProjectId, setSaveProjectId] = useState("");
+
+  useEffect(() => {
+    apiRequest<any[]>("/api/projects").then(setProjects).catch(() => {});
+  }, []);
+
+  const handleSaveToProject = async () => {
+    if (!result?.calculation_id) return;
+    try {
+      await apiRequest("/api/calculators/save", {
+        method: "POST",
+        body: JSON.stringify({
+          calculation_id: result.calculation_id,
+          project_id: saveProjectId ? Number(saveProjectId) : null,
+          label: result.title,
+        }),
+      });
+      toast("PCB calculation saved to project", "success");
+    } catch (err: any) {
+      toast(err.message, "error");
+    }
+  };
 
   const currentDef = PCB_TOOLS.find((t) => t.id === selectedId) || PCB_TOOLS[0];
 
@@ -371,6 +405,24 @@ export const PcbAssistantPage: React.FC = () => {
                     ))}
                   </div>
                 )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
+                  <Select
+                    value={saveProjectId}
+                    onChange={(e) => setSaveProjectId(e.target.value)}
+                    className="w-56 text-xs"
+                  >
+                    <option value="">Save to Workspace (No Project)</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Project: {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button size="sm" variant="secondary" onClick={handleSaveToProject}>
+                    <BookmarkPlus className="h-3.5 w-3.5" /> Save to Project
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           )}

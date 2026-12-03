@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Cpu, Download, Plus, Save, Trash2, AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { apiRequest, downloadBlob } from "../lib/api";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, useToast } from "../components/ui";
@@ -36,6 +36,7 @@ export const McuPinPlannerPage: React.FC = () => {
   const [savedPlans, setSavedPlans] = useState<any[]>([]);
   const [planName, setPlanName] = useState("Main Board Pinout");
   const [saveProjectId, setSaveProjectId] = useState("");
+  const pendingLoadRef = useRef<{ code: string; assignments: AssignmentRow[] } | null>(null);
 
   useEffect(() => {
     apiRequest<any[]>("/api/mcu/models").then(setModels).catch(() => {});
@@ -43,12 +44,35 @@ export const McuPinPlannerPage: React.FC = () => {
     apiRequest<any[]>("/api/mcu/assignments").then(setSavedPlans).catch(() => {});
   }, []);
 
+  const validateForCode = async (code: string, nextAssignments: AssignmentRow[]) => {
+    try {
+      const res = await apiRequest("/api/mcu/validate", {
+        method: "POST",
+        body: JSON.stringify({
+          mcu_code: code,
+          assignments: nextAssignments,
+          options: { wifi_enabled: wifiEnabled, swd_enabled: swdEnabled, usb_enabled: usbEnabled },
+        }),
+      });
+      setValidation(res);
+    } catch (err: any) {
+      toast(err.message, "error");
+    }
+  };
+
   useEffect(() => {
     apiRequest<any>(`/api/mcu/models/${selectedCode}`)
       .then((res) => {
         setMcuData(res);
-        setAssignments([]);
-        setValidation(null);
+        const pending = pendingLoadRef.current;
+        if (pending && pending.code === selectedCode) {
+          pendingLoadRef.current = null;
+          setAssignments(pending.assignments);
+          validateForCode(selectedCode, pending.assignments);
+        } else {
+          setAssignments([]);
+          setValidation(null);
+        }
         const firstGpio = res.pins.find((p: any) => !p.is_reserved && p.peripherals?.length > 0);
         if (firstGpio) {
           setFormPin(firstGpio.pin_number);
@@ -62,19 +86,7 @@ export const McuPinPlannerPage: React.FC = () => {
   }, [selectedCode]);
 
   const validateNow = async (nextAssignments: AssignmentRow[]) => {
-    try {
-      const res = await apiRequest("/api/mcu/validate", {
-        method: "POST",
-        body: JSON.stringify({
-          mcu_code: selectedCode,
-          assignments: nextAssignments,
-          options: { wifi_enabled: wifiEnabled, swd_enabled: swdEnabled, usb_enabled: usbEnabled },
-        }),
-      });
-      setValidation(res);
-    } catch (err: any) {
-      toast(err.message, "error");
-    }
+    await validateForCode(selectedCode, nextAssignments);
   };
 
   useEffect(() => {
@@ -517,11 +529,21 @@ export const McuPinPlannerPage: React.FC = () => {
                       size="sm"
                       variant="outline"
                       onClick={() => {
-                        setSelectedCode(sp.mcu_code);
-                        setTimeout(() => {
-                          setAssignments(sp.assignments || []);
-                          validateNow(sp.assignments || []);
-                        }, 250);
+                        const loadedRows: AssignmentRow[] = (sp.assignments || []).map((a: any) => ({
+                          pin_number: a.pin_number,
+                          peripheral_type: a.peripheral_type,
+                          peripheral_instance: a.peripheral_instance || "",
+                          signal_name: a.signal_name || "",
+                          direction: a.direction || "BIDIR",
+                          external_voltage_v: a.external_voltage_v ?? null,
+                        }));
+                        if (sp.mcu_code === selectedCode) {
+                          setAssignments(loadedRows);
+                          validateForCode(selectedCode, loadedRows);
+                        } else {
+                          pendingLoadRef.current = { code: sp.mcu_code, assignments: loadedRows };
+                          setSelectedCode(sp.mcu_code);
+                        }
                       }}
                     >
                       Load

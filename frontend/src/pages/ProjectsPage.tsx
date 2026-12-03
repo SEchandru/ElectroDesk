@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, FolderKanban, Plus, Search, Trash2, Save } from "lucide-react";
+import { Archive, FolderKanban, Pencil, Plus, Search, Trash2, Save } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import {
   Badge,
@@ -34,6 +34,10 @@ export const ProjectsPage: React.FC = () => {
   const [compRef, setCompRef] = useState("");
   const [compQty, setCompQty] = useState("1");
   const [pcbNotesDraft, setPcbNotesDraft] = useState("");
+  const [editingProject, setEditingProject] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editCat, setEditCat] = useState("");
 
   const loadProjects = async () => {
     try {
@@ -62,6 +66,10 @@ export const ProjectsPage: React.FC = () => {
       .then((d) => {
         setDetail(d);
         setPcbNotesDraft(d.pcb_notes || "");
+        setEditName(d.name || "");
+        setEditDesc(d.description || "");
+        setEditCat(d.category || "");
+        setEditingProject(false);
       })
       .catch(() => {});
   }, [selectedId]);
@@ -143,6 +151,28 @@ export const ProjectsPage: React.FC = () => {
         body: JSON.stringify({ pcb_notes: pcbNotesDraft }),
       });
       toast("PCB design notes saved", "success");
+    } catch (err: any) {
+      toast(err.message, "error");
+    }
+  };
+
+  const saveProjectMetadata = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    try {
+      await apiRequest(`/api/projects/${detail.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          name: editName,
+          description: editDesc,
+          category: editCat,
+        }),
+      });
+      toast("Project updated", "success");
+      setEditingProject(false);
+      const updated = await apiRequest<any>(`/api/projects/${detail.id}`);
+      setDetail(updated);
+      loadProjects();
     } catch (err: any) {
       toast(err.message, "error");
     }
@@ -267,6 +297,9 @@ export const ProjectsPage: React.FC = () => {
                         <p className="text-xs text-muted-foreground mt-0.5">{detail.description || detail.category}</p>
                       </div>
                       <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setEditingProject(!editingProject)}>
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </Button>
                         <Button size="sm" variant="outline" onClick={() => toggleArchive(detail)}>
                           <Archive className="h-3.5 w-3.5" />
                           {detail.status === "active" ? "Archive" : "Unarchive"}
@@ -276,6 +309,17 @@ export const ProjectsPage: React.FC = () => {
                         </Button>
                       </div>
                     </div>
+                    {editingProject && (
+                      <form onSubmit={saveProjectMetadata} className="mt-3 grid gap-2 sm:grid-cols-3 border-t border-border pt-3">
+                        <Input required value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Project Name" />
+                        <Input value={editCat} onChange={(e) => setEditCat(e.target.value)} placeholder="Category" />
+                        <Input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} placeholder="Description" />
+                        <div className="sm:col-span-3 flex gap-2">
+                          <Button type="submit" size="sm">Save Changes</Button>
+                          <Button type="button" size="sm" variant="outline" onClick={() => setEditingProject(false)}>Cancel</Button>
+                        </div>
+                      </form>
+                    )}
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div>
@@ -376,6 +420,11 @@ export const ProjectsPage: React.FC = () => {
                       {(detail.boms || []).map((b: any) => (
                         <div key={b.id} className="rounded border border-border p-2">
                           BOM: <strong>{b.filename}</strong> ({b.red_count} RED, {b.orange_count} ORANGE)
+                        </div>
+                      ))}
+                      {(detail.ai_conversations || []).map((cv: any) => (
+                        <div key={cv.id} className="rounded border border-border p-2">
+                          AI Chat: <strong>{cv.title}</strong> ({cv.context_module})
                         </div>
                       ))}
                     </CardContent>

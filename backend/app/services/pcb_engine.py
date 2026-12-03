@@ -352,7 +352,31 @@ def _pcb_diff_pair_spacing(inp: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _pcb_power_dissipation(inp: Dict[str, Any]) -> Dict[str, Any]:
-    return _pcb_track_voltage_drop(inp)
+    if "trace_width_mm" in inp and "board_area_cm2" not in inp:
+        return _pcb_track_voltage_drop(inp)
+    area_cm2 = _pos(float(inp.get("board_area_cm2", 25.0)), "Copper/PCB area (cm^2)")
+    max_rise_c = _pos(float(inp.get("max_temp_rise_c", 20.0)), "Max allowable temp rise (C)")
+    sides = int(inp.get("dissipating_sides", 2))
+    h_conv = float(inp.get("convection_coeff_w_m2k", 11.0))
+    area_m2 = (area_cm2 * 1e-4) * (2.0 if sides == 2 else 1.0)
+    max_power_w = h_conv * area_m2 * max_rise_c
+    return {
+        "calc_type": "pcb_power_dissipation",
+        "category": "PCB Design Assistant",
+        "title": "PCB Power Dissipation Capacity",
+        "formula": "P_max ≈ h_conv * A_eff * dT_max",
+        "steps": [
+            f"Effective surface area ({sides} sides) = {area_m2 * 1e4:.1f} cm^2",
+            f"Max passive dissipation for {max_rise_c} C rise = {max_power_w:.2f} W",
+        ],
+        "outputs": {
+            "max_dissipation_W": round(max_power_w, 3),
+            "effective_area_cm2": round(area_m2 * 1e4, 2),
+            "power_density_mW_per_cm2": round((max_power_w * 1000.0) / area_cm2, 2),
+        },
+        "limitations": ["Still-air natural convection estimate; forced airflow or metal-core PCBs increase capacity significantly."],
+        "explanation": "Estimates maximum steady-state power a PCB area can passively dissipate before exceeding a target temperature rise.",
+    }
 
 
 def _pcb_track_voltage_drop(inp: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bot, Send, X, AlertTriangle, Calculator, FileText, Sparkles } from "lucide-react";
+import { Bot, Send, X, AlertTriangle, Calculator, FileText, Sparkles, History, PlusCircle } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import { Badge, Button, Input, Select } from "./ui";
 
@@ -29,17 +29,42 @@ export const GlobalAssistantDrawer: React.FC<{
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [datasheets, setDatasheets] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [conversations, setConversations] = useState<any[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [selectedDatasheetId, setSelectedDatasheetId] = useState<string>("");
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+
+  const loadMeta = () => {
+    apiRequest<any[]>("/api/datasheets").then(setDatasheets).catch(() => {});
+    apiRequest<any[]>("/api/projects").then(setProjects).catch(() => {});
+    apiRequest<any[]>("/api/assistant/conversations").then(setConversations).catch(() => {});
+  };
 
   useEffect(() => {
     if (open) {
-      apiRequest<any[]>("/api/datasheets")
-        .then((res) => setDatasheets(res))
-        .catch(() => {});
+      loadMeta();
     }
   }, [open]);
 
   if (!open) return null;
+
+  const loadConversation = async (convId: number) => {
+    try {
+      const res = await apiRequest<any>(`/api/assistant/conversations/${convId}`);
+      setConversationId(res.id);
+      setMessages(res.messages || []);
+      setShowHistory(false);
+    } catch {
+      // ignore
+    }
+  };
+
+  const startNewChat = () => {
+    setConversationId(null);
+    setMessages([]);
+    setShowHistory(false);
+  };
 
   const sendMessage = async (text?: string) => {
     const q = (text ?? input).trim();
@@ -53,6 +78,7 @@ export const GlobalAssistantDrawer: React.FC<{
         body: JSON.stringify({
           message: q,
           conversation_id: conversationId,
+          project_id: selectedProjectId ? Number(selectedProjectId) : null,
           datasheet_id: selectedDatasheetId ? Number(selectedDatasheetId) : null,
           context_module: contextModule,
         }),
@@ -69,6 +95,7 @@ export const GlobalAssistantDrawer: React.FC<{
           mode: res.mode,
         },
       ]);
+      apiRequest<any[]>("/api/assistant/conversations").then(setConversations).catch(() => {});
     } catch (err: any) {
       setMessages((prev) => [
         ...prev,
@@ -94,26 +121,76 @@ export const GlobalAssistantDrawer: React.FC<{
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary">
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={startNewChat}
+              title="New Consultation"
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary"
+            >
+              <PlusCircle className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setShowHistory(!showHistory)}
+              title="Conversation History"
+              className={`rounded-lg p-1.5 hover:bg-secondary ${showHistory ? "text-sky-400" : "text-muted-foreground"}`}
+            >
+              <History className="h-4 w-4" />
+            </button>
+            <button onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {datasheets.length > 0 && (
-          <div className="border-b border-border bg-muted/30 px-4 py-2 flex items-center gap-2">
-            <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+        {(datasheets.length > 0 || projects.length > 0) && (
+          <div className="border-b border-border bg-muted/30 px-4 py-2 grid grid-cols-2 gap-2">
+            <div className="flex items-center gap-1.5">
+              <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              <Select
+                value={selectedDatasheetId}
+                onChange={(e) => setSelectedDatasheetId(e.target.value)}
+                className="h-7 text-xs"
+              >
+                <option value="">No datasheet</option>
+                {datasheets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.part_number || d.original_filename}
+                  </option>
+                ))}
+              </Select>
+            </div>
             <Select
-              value={selectedDatasheetId}
-              onChange={(e) => setSelectedDatasheetId(e.target.value)}
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
               className="h-7 text-xs"
             >
-              <option value="">No datasheet attached (Catalog + Formula mode)</option>
-              {datasheets.map((d) => (
-                <option key={d.id} value={d.id}>
-                  Datasheet: {d.part_number || d.original_filename}
+              <option value="">No project linked</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Project: {p.name}
                 </option>
               ))}
             </Select>
+          </div>
+        )}
+
+        {showHistory && (
+          <div className="border-b border-border bg-muted/20 p-3 max-h-52 overflow-y-auto space-y-1.5">
+            <div className="text-[11px] font-semibold text-muted-foreground uppercase">Recent Consultations</div>
+            {conversations.length === 0 ? (
+              <div className="text-xs text-muted-foreground">No saved conversations yet.</div>
+            ) : (
+              conversations.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => loadConversation(c.id)}
+                  className="w-full text-left rounded-lg border border-border bg-background/60 px-2.5 py-1.5 text-xs hover:border-sky-500/50"
+                >
+                  <div className="truncate font-medium">{c.title}</div>
+                  <div className="text-[10px] text-muted-foreground">{c.context_module}</div>
+                </button>
+              ))
+            )}
           </div>
         )}
 

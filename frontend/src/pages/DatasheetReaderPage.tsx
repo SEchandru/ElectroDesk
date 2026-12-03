@@ -61,6 +61,16 @@ export const DatasheetReaderPage: React.FC = () => {
     loadData();
   }, []);
 
+  useEffect(() => {
+    if (!selectedId) {
+      setQaHistory([]);
+      return;
+    }
+    apiRequest<any[]>(`/api/datasheets/${selectedId}/history`)
+      .then(setQaHistory)
+      .catch(() => setQaHistory([]));
+  }, [selectedId]);
+
   const selected = datasheets.find((d) => d.id === selectedId) || null;
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -369,6 +379,21 @@ export const DatasheetReaderPage: React.FC = () => {
                         </div>
                         <ul className="space-y-0.5 text-muted-foreground font-mono text-[11px]">
                           {selected.summary.absolute_max_ratings.map((r: any, idx: number) => (
+                            <li key={idx}>
+                              [p.{r.page}] {r.line}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {selected.summary?.recommended_operating_conditions?.length > 0 && (
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
+                        <div className="font-semibold text-emerald-400 mb-1">
+                          Recommended Operating Conditions (Extracted)
+                        </div>
+                        <ul className="space-y-0.5 text-muted-foreground font-mono text-[11px]">
+                          {selected.summary.recommended_operating_conditions.map((r: any, idx: number) => (
                             <li key={idx}>
                               [p.{r.page}] {r.line}
                             </li>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Activity, Download, ExternalLink, Upload } from "lucide-react";
+import { Activity, Download, ExternalLink, Trash2, Upload } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { apiRequest, downloadBlob } from "../lib/api";
 import {
@@ -124,6 +124,17 @@ export const BomAnalyzerPage: React.FC = () => {
     }
   };
 
+  const handleDeleteBom = async (id: number) => {
+    try {
+      await apiRequest(`/api/bom/${id}`, { method: "DELETE" });
+      toast("BOM analysis deleted", "info");
+      setBoms((prev) => prev.filter((b) => b.id !== id));
+      if (selectedBom?.id === id) setSelectedBom(null);
+    } catch (err: any) {
+      toast(err.message, "error");
+    }
+  };
+
   const riskTone = (r: string) => {
     if (r === "GREEN") return "green";
     if (r === "YELLOW") return "yellow";
@@ -221,21 +232,33 @@ export const BomAnalyzerPage: React.FC = () => {
           <div className="lg:col-span-3 space-y-2">
             <div className="text-xs font-semibold text-muted-foreground uppercase">BOM Runs ({boms.length})</div>
             {boms.map((b) => (
-              <button
+              <div
                 key={b.id}
                 onClick={() => loadDetail(b.id)}
-                className={`w-full rounded-xl border p-3 text-left text-xs transition-colors ${
+                className={`cursor-pointer w-full rounded-xl border p-3 text-left text-xs transition-colors ${
                   selectedBom?.id === b.id ? "border-sky-500 bg-sky-500/10" : "border-border bg-card hover:bg-secondary/40"
                 }`}
               >
-                <div className="font-semibold truncate">{b.filename}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold truncate">{b.filename}</div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteBom(b.id);
+                    }}
+                    title="Delete BOM run"
+                    className="text-muted-foreground hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
                   <span>{b.total_items} parts</span>
                   <Badge tone={b.status === "completed" ? "green" : b.status === "failed" ? "red" : "blue"}>
                     {b.status}
                   </Badge>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
 
@@ -382,6 +405,21 @@ export const BomAnalyzerPage: React.FC = () => {
                                     <Badge key={ai} tone="blue" className="text-[10px]">
                                       Alt: {a.part_number} ({a.classification})
                                     </Badge>
+                                  ))}
+                                </div>
+                              )}
+                              {it.source_links?.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-0.5 text-[10px]">
+                                  {it.source_links.slice(0, 4).map((sl: any, si: number) => (
+                                    <a
+                                      key={si}
+                                      href={sl.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-sky-400 hover:underline inline-flex items-center gap-0.5"
+                                    >
+                                      {sl.supplier} <ExternalLink className="h-2.5 w-2.5" />
+                                    </a>
                                   ))}
                                 </div>
                               )}

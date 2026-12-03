@@ -57,6 +57,17 @@ def compare_pinouts(orig_pins: List[Dict[str, Any]], cand_pins: List[Dict[str, A
     }
 
 
+def _normalize_package(pkg: str) -> str:
+    p = str(pkg or "").upper().strip().split("(")[0].strip()
+    if p.startswith("TO-220"):
+        return "TO-220"
+    if p.startswith("SOT-223"):
+        return "SOT-223"
+    if p.startswith("TO-263") or p == "D2PAK":
+        return "TO-263"
+    return p.replace("-", "").replace(" ", "")
+
+
 def evaluate_replacement_candidate(
     orig: Dict[str, Any],
     cand: Component,
@@ -68,9 +79,9 @@ def evaluate_replacement_candidate(
 
     o_pkg = str(orig.get("package", "")).upper().strip()
     c_pkg = str(cand.package or "").upper().strip()
-    same_package = bool(o_pkg and c_pkg and (o_pkg.split()[0] == c_pkg.split()[0] or o_pkg.split("-")[0] == c_pkg.split("-")[0] and o_pkg == c_pkg))
-    if o_pkg and c_pkg and o_pkg.split("(")[0].strip() == c_pkg.split("(")[0].strip():
-        same_package = True
+    o_pkg_norm = _normalize_package(o_pkg)
+    c_pkg_norm = _normalize_package(c_pkg)
+    same_package = bool(o_pkg_norm and c_pkg_norm and o_pkg_norm == c_pkg_norm)
 
     pin_cmp = compare_pinouts(orig.get("pinout") or [], cand.pinout or [])
 
@@ -118,9 +129,28 @@ def evaluate_replacement_candidate(
 
     # Enforce required_specs constraints if provided
     req_v = required_specs.get("min_voltage_v")
-    if req_v and c_specs.get("vds_max_v") and float(c_specs["vds_max_v"]) < float(req_v):
-        critical_incompatible = True
-        differences.append(f"Does not meet required voltage rating ({req_v}V)")
+    if req_v not in (None, ""):
+        cand_v = c_specs.get("vds_max_v") or c_specs.get("vin_max_v")
+        if cand_v is not None and float(cand_v) < float(req_v):
+            critical_incompatible = True
+            differences.append(f"Does not meet required voltage rating ({req_v}V; candidate max={cand_v}V)")
+
+    req_i_ma = required_specs.get("min_current_ma")
+    if req_i_ma not in (None, ""):
+        cand_i_ma = c_specs.get("max_current_ma") or (float(c_specs["id_max_a"]) * 1000.0 if c_specs.get("id_max_a") else None)
+        if cand_i_ma is not None and float(cand_i_ma) < float(req_i_ma):
+            critical_incompatible = True
+            differences.append(f"Does not meet required current ({req_i_ma} mA; candidate max={cand_i_ma} mA)")
+
+    req_pkg = str(required_specs.get("preferred_package", "")).strip()
+    if req_pkg and _normalize_package(req_pkg) != c_pkg_norm:
+        differences.append(f"Package ({c_pkg}) differs from preferred package ({req_pkg})")
+
+    req_temp = required_specs.get("min_temp_max_c")
+    if req_temp not in (None, "") and c_specs.get("temp_max_c") is not None:
+        if float(c_specs["temp_max_c"]) < float(req_temp):
+            critical_incompatible = True
+            differences.append(f"Max operating temperature ({c_specs['temp_max_c']}°C) is below required {req_temp}°C")
 
     # Determine classification strictly per anti-hallucination rules
     if not pin_cmp["pin_data_sufficient"]:

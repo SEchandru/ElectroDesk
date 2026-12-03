@@ -77,6 +77,40 @@ def _detect_and_run_calculations(query: str) -> List[Dict[str, Any]]:
         res["assumptions"] = [f"Assumed {curr}A, 1 oz copper, 10C rise, external layer, 50mm length"]
         results.append(res)
 
+    # Voltage divider detection: e.g. "voltage divider 12V 10k 4.7k"
+    if "voltage divider" in q or ("divider" in q and "v" in q):
+        m_v = re.search(r"(\d+(?:\.\d+)?)\s*v\b", q)
+        m_r = re.findall(r"(\d+(?:\.\d+)?)\s*(kohm|k\b|mohm|ohm)", q)
+        if m_v and len(m_r) >= 2:
+            vin = float(m_v.group(1))
+            r1_v, r1_u = float(m_r[0][0]), ("kOhm" if m_r[0][1].startswith("k") else "MOhm" if m_r[0][1].startswith("m") else "Ohm")
+            r2_v, r2_u = float(m_r[1][0]), ("kOhm" if m_r[1][1].startswith("k") else "MOhm" if m_r[1][1].startswith("m") else "Ohm")
+            res = run_calculation("voltage_divider", {
+                "v_in": vin, "r1": r1_v, "r1_unit": r1_u, "r2": r2_v, "r2_unit": r2_u,
+            })
+            res["assumptions"] = [f"Assumed R1={r1_v}{r1_u} (top), R2={r2_v}{r2_u} (bottom), unloaded"]
+            results.append(res)
+
+    # Ohm's Law detection
+    if "ohm" in q and "led" not in q and "divider" not in q:
+        m_v = re.search(r"(\d+(?:\.\d+)?)\s*v\b", q)
+        m_r = re.search(r"(\d+(?:\.\d+)?)\s*(kohm|ohm)\b", q)
+        m_i = re.search(r"(\d+(?:\.\d+)?)\s*(ma|a)\b", q)
+        inp: Dict[str, Any] = {}
+        if m_v:
+            inp["voltage"] = float(m_v.group(1))
+            inp["voltage_unit"] = "V"
+        if m_r:
+            inp["resistance"] = float(m_r.group(1))
+            inp["resistance_unit"] = "kOhm" if m_r.group(2) == "kohm" else "Ohm"
+        if m_i:
+            inp["current"] = float(m_i.group(1))
+            inp["current_unit"] = "mA" if m_i.group(2) == "ma" else "A"
+        if len(inp) >= 4:
+            res = run_calculation("ohms_law", inp)
+            res["assumptions"] = ["Linear DC resistive element"]
+            results.append(res)
+
     return results
 
 

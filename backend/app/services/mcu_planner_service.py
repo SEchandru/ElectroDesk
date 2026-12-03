@@ -524,10 +524,11 @@ def validate_pin_assignments(
     for m in mappings:
         map_by_pin.setdefault(m.pin_id, []).append(m)
 
-    # Track duplicate pin usage, peripheral signal collisions, PWM slices, USB/CAN
+    # Track duplicate pin usage, peripheral signal collisions, PWM slices, EXTI lines, USB/CAN
     pin_usage_count: Dict[int, int] = {}
     signal_usage: Dict[str, List[int]] = {}
     pwm_slices_used: Dict[str, List[int]] = {}
+    exti_line_usage: Dict[str, List[int]] = {}
     can_used = False
     usb_used = usb_enabled
 
@@ -543,6 +544,12 @@ def validate_pin_assignments(
         if req.get("peripheral_type") == "PWM" and mcu.code == "RP2040":
             inst = req.get("peripheral_instance", "")
             pwm_slices_used.setdefault(inst, []).append(pnum)
+        if req.get("peripheral_type") == "EXTI" and mcu.family in ("STM32F103", "STM32F4"):
+            pin_obj = pin_by_num.get(pnum)
+            if pin_obj and pin_obj.gpio_name:
+                digits = "".join(ch for ch in pin_obj.gpio_name if ch.isdigit())
+                if digits:
+                    exti_line_usage.setdefault(digits, []).append(pnum)
 
     results: List[Dict[str, Any]] = []
     counts = {"green": 0, "yellow": 0, "red": 0}
@@ -582,10 +589,16 @@ def validate_pin_assignments(
         if not pin.is_reserved and not allowed:
             conflicts.append(f"Pin {pin.pin_name} does not support {ptype} ({pinst} {psig}) in hardware mux.")
 
-        # Duplicate same signal on two pins (non-GPIO)
+        # Duplicate same signal on two pins (non-GPIO; include STM32 hardware timer channels)
         sig_key = f"{pinst}:{psig}"
-        if ptype not in ("GPIO", "EXTI", "PWM") and len(signal_usage.get(sig_key, [])) > 1:
+        is_fixed_timer_ch = ptype in ("PWM", "TIMER") and mcu.family in ("STM32F103", "STM32F4", "ATmega328P")
+        if (ptype not in ("GPIO", "EXTI", "PWM", "TIMER") or is_fixed_timer_ch) and len(signal_usage.get(sig_key, [])) > 1:
             conflicts.append(f"Peripheral signal {pinst} {psig} assigned to multiple pins.")
+
+        if ptype == "EXTI" and mcu.family in ("STM32F103", "STM32F4") and pin.gpio_name:
+            exti_num = "".join(ch for ch in pin.gpio_name if ch.isdigit())
+            if exti_num and len(exti_line_usage.get(exti_num, [])) > 1:
+                conflicts.append(f"STM32 EXTI line EXTI{exti_num} can only be mapped to one GPIO port at a time.")
 
         # Voltage tolerance check
         if ext_v is not None and float(ext_v) > 3.6 and "5V" not in pin.voltage_tolerance:
