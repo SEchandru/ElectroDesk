@@ -80,7 +80,7 @@ export const GlobalAssistantDrawer: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
       <div className="flex h-full w-full max-w-lg flex-col border-l border-border bg-card shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2.5">
