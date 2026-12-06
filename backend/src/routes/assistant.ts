@@ -13,6 +13,22 @@ const askSchema = z.object({
   project_id: z.number().int().nullable().optional().default(null),
   datasheet_id: z.number().int().nullable().optional().default(null),
   context_module: z.string().optional().default("global"),
+  fallback_datasheet: z
+    .object({
+      original_filename: z.string().min(1).max(255),
+      chunks: z
+        .array(
+          z.object({
+            page_number: z.number().int().positive(),
+            section_title: z.string().default(""),
+            content: z.string().min(1),
+          })
+        )
+        .min(1)
+        .max(120),
+    })
+    .nullable()
+    .optional(),
 });
 
 router.post("/ask", resolveWorkspaceUser, async (req: AuthedRequest, res, next) => {
@@ -76,6 +92,7 @@ router.post("/ask", resolveWorkspaceUser, async (req: AuthedRequest, res, next) 
       datasheetId: convDatasheetId,
       userId: uid,
       contextModule: parsed.data.context_module,
+      fallbackDatasheet: parsed.data.fallback_datasheet ?? null,
     });
 
     await insert(

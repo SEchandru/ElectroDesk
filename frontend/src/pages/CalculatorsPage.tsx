@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Calculator, Copy, BookmarkPlus, History, RefreshCw } from "lucide-react";
 import { apiRequest } from "../lib/api";
-import { ELECTRONICS_CALCULATORS, UNIT_CONVERTER_OPTIONS, type CalcDefinition } from "../data/calculatorSchemas";
+import {
+  ELECTRONICS_CALCULATORS,
+  UNIT_CONVERTER_OPTIONS,
+  getCalculatorGuidance,
+  type CalcDefinition,
+} from "../data/calculatorSchemas";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, useToast } from "../components/ui";
 
 const BAND_COLORS = [
@@ -383,71 +388,116 @@ export const CalculatorsPage: React.FC = () => {
                 </div>
               </CardHeader>
               <CardContent>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    executeCalc(currentDef.id, formValues);
-                  }}
-                  className="space-y-4"
-                >
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    {currentDef.fields.map((f) => (
-                      <div key={f.key}>
-                        <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
-                        <div className="mt-1 flex gap-1.5">
-                          {f.type === "select" ? (
-                            <Select
-                              value={formValues[f.key] ?? f.defaultValue}
-                              onChange={(e) =>
-                                setFormValues((prev) => ({ ...prev, [f.key]: e.target.value }))
-                              }
-                            >
-                              {f.options?.map((o) => (
-                                <option key={o.value} value={o.value}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </Select>
-                          ) : (
-                            <Input
-                              type={f.type}
-                              step="any"
-                              value={formValues[f.key] ?? ""}
-                              placeholder={f.placeholder}
-                              onChange={(e) =>
-                                setFormValues((prev) => ({ ...prev, [f.key]: e.target.value }))
-                              }
-                            />
-                          )}
-                          {f.unitKey && f.units && (
-                            <Select
-                              value={formValues[f.unitKey] ?? f.defaultUnit}
-                              onChange={(e) =>
-                                setFormValues((prev) => ({ ...prev, [f.unitKey!]: e.target.value }))
-                              }
-                              className="w-24 shrink-0"
-                            >
-                              {f.units.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </Select>
-                          )}
+                {(() => {
+                  const guidance = getCalculatorGuidance(currentDef);
+                  return (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (currentDef.id === "ohms_law") {
+                          const filled = ["voltage", "current", "resistance", "power"].filter(
+                            (k) => String(formValues[k] ?? "").trim() !== ""
+                          );
+                          if (filled.length < 2) {
+                            toast("Enter at least 2 values among Voltage, Current, Resistance, or Power.", "error");
+                            return;
+                          }
+                        } else {
+                          const missing = currentDef.fields
+                            .filter((f) => f.required !== false && String(formValues[f.key] ?? "").trim() === "")
+                            .map((f) => f.label);
+                          if (missing.length > 0) {
+                            toast(`Missing required parameter(s): ${missing.join(", ")}`, "error");
+                            return;
+                          }
+                        }
+                        executeCalc(currentDef.id, formValues);
+                      }}
+                      className="space-y-4"
+                    >
+                      <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-3 text-xs space-y-1.5">
+                        <div>
+                          <span className="font-semibold text-sky-400">Required Parameters: </span>
+                          <span className="text-muted-foreground">{guidance.requiredRule}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-emerald-400 mr-1">Expected Outputs:</span>
+                          {guidance.expectedOutputs.map((out) => (
+                            <Badge key={out} tone="green" className="text-[10px]">
+                              {out}
+                            </Badge>
+                          ))}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button type="submit" disabled={running}>
-                      <Calculator className="h-4 w-4" />
-                      {running ? "Calculating..." : "Calculate"}
-                    </Button>
-                    <Button type="button" variant="outline" onClick={() => initDefaults(currentDef)}>
-                      <RefreshCw className="h-3.5 w-3.5" /> Reset
-                    </Button>
-                  </div>
-                </form>
+
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        {currentDef.fields.map((f) => (
+                          <div key={f.key}>
+                            <label className="text-xs font-medium text-muted-foreground">
+                              {f.label}
+                              {f.required !== false ? (
+                                <span className="text-rose-400 ml-1" title="Required parameter">*</span>
+                              ) : (
+                                <span className="text-[10px] text-muted-foreground/80 ml-1">(Optional)</span>
+                              )}
+                            </label>
+                            <div className="mt-1 flex gap-1.5">
+                              {f.type === "select" ? (
+                                <Select
+                                  value={formValues[f.key] ?? f.defaultValue}
+                                  onChange={(e) =>
+                                    setFormValues((prev) => ({ ...prev, [f.key]: e.target.value }))
+                                  }
+                                >
+                                  {f.options?.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </Select>
+                              ) : (
+                                <Input
+                                  type={f.type}
+                                  step="any"
+                                  required={f.required !== false}
+                                  value={formValues[f.key] ?? ""}
+                                  placeholder={f.placeholder}
+                                  onChange={(e) =>
+                                    setFormValues((prev) => ({ ...prev, [f.key]: e.target.value }))
+                                  }
+                                />
+                              )}
+                              {f.unitKey && f.units && (
+                                <Select
+                                  value={formValues[f.unitKey] ?? f.defaultUnit}
+                                  onChange={(e) =>
+                                    setFormValues((prev) => ({ ...prev, [f.unitKey!]: e.target.value }))
+                                  }
+                                  className="w-24 shrink-0"
+                                >
+                                  {f.units.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </Select>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <Button type="submit" disabled={running}>
+                          <Calculator className="h-4 w-4" />
+                          {running ? "Calculating..." : "Calculate"}
+                        </Button>
+                        <Button type="button" variant="outline" onClick={() => initDefaults(currentDef)}>
+                          <RefreshCw className="h-3.5 w-3.5" /> Reset
+                        </Button>
+                      </div>
+                    </form>
+                  );
+                })()}
               </CardContent>
             </Card>
           ) : null}

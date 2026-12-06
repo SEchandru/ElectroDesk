@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Bot, Send, X, AlertTriangle, Calculator, FileText, Sparkles, History, PlusCircle } from "lucide-react";
 import { apiRequest } from "../lib/api";
+import { findCachedDatasheet, getCachedDatasheets } from "../lib/datasheetCache";
 import { Badge, Button, Input, Select } from "./ui";
 
 interface AssistantMessage {
@@ -36,7 +37,21 @@ export const GlobalAssistantDrawer: React.FC<{
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
 
   const loadMeta = () => {
-    apiRequest<any[]>("/api/datasheets").then(setDatasheets).catch(() => {});
+    apiRequest<any[]>("/api/datasheets")
+      .then((list) => {
+        const cached = getCachedDatasheets();
+        const merged = [...list];
+        for (const c of cached) {
+          if (!merged.some((d) => Number(d.id) === Number(c.id) && d.original_filename === c.original_filename)) {
+            merged.push(c);
+          }
+        }
+        setDatasheets(merged);
+      })
+      .catch(() => {
+        const cached = getCachedDatasheets();
+        if (cached.length) setDatasheets(cached);
+      });
     apiRequest<any[]>("/api/projects").then(setProjects).catch(() => {});
     apiRequest<any[]>("/api/assistant/conversations").then(setConversations).catch(() => {});
   };
@@ -73,14 +88,24 @@ export const GlobalAssistantDrawer: React.FC<{
     setMessages((prev) => [...prev, { role: "user", content: q }]);
     setLoading(true);
     try {
+      const dsIdNum = selectedDatasheetId ? Number(selectedDatasheetId) : null;
+      const cachedSheet = dsIdNum ? findCachedDatasheet(dsIdNum) : getCachedDatasheets()[0] || null;
+      const fallbackDatasheet =
+        cachedSheet?.rag_chunks?.length
+          ? {
+              original_filename: cachedSheet.original_filename,
+              chunks: cachedSheet.rag_chunks,
+            }
+          : null;
       const res = await apiRequest<any>("/api/assistant/ask", {
         method: "POST",
         body: JSON.stringify({
           message: q,
           conversation_id: conversationId,
           project_id: selectedProjectId ? Number(selectedProjectId) : null,
-          datasheet_id: selectedDatasheetId ? Number(selectedDatasheetId) : null,
+          datasheet_id: dsIdNum,
           context_module: contextModule,
+          fallback_datasheet: fallbackDatasheet,
         }),
       });
       setConversationId(res.conversation_id);

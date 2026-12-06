@@ -409,6 +409,7 @@ describe("ElectroDesk Node.js Backend End-to-End Suite", () => {
       doc.text("1 Features");
       doc.text("• Output Current up to 1.5 A");
       doc.text("• Available in Fixed 5-V, 12-V, and 15-V Options");
+      doc.text("If adequate heat sinking is provided, they can deliver over 1.5-A output current.");
       doc.text("Device Information");
       doc.text("LM340x LM78xx DDPAK/TO-263 (3) SOT-223 (4) TO-220 (3) TO-3 (2)");
       doc.addPage();
@@ -451,7 +452,21 @@ describe("ElectroDesk Node.js Backend End-to-End Suite", () => {
     expect(up.body.summary.category_specs.dropout_voltage.value).toBe("2 V");
     expect(up.body.summary.category_specs.quiescent_current.value).toBe("6 mA");
     expect(up.body.summary.category_specs.protection_features.value).toContain("Short-Circuit");
+    expect(up.body.summary.interfaces).not.toContain("CAN");
     expect(up.body.summary.recommended_operating_conditions.some((r: any) => r.line.includes("35 V"))).toBe(false);
+    expect(Array.isArray(up.body.rag_chunks)).toBe(true);
+    expect(up.body.rag_chunks.length).toBeGreaterThan(0);
+
+    const statelessAsk = await request(app)
+      .post("/api/datasheets/ask-stateless")
+      .send({
+        original_filename: "lm340.pdf",
+        question: "What is the maximum input voltage?",
+        chunks: up.body.rag_chunks,
+      });
+    expect(statelessAsk.status).toBe(200);
+    expect(statelessAsk.body.found).toBe(true);
+    expect(statelessAsk.body.citations.length).toBeGreaterThan(0);
 
     const ask = await request(app)
       .post(`/api/datasheets/${up.body.id}/ask`)
@@ -521,5 +536,18 @@ describe("ElectroDesk Node.js Backend End-to-End Suite", () => {
       });
     expect(ohmAsk.status).toBe(200);
     expect(ohmAsk.body.calculations.length).toBeGreaterThan(0);
+
+    const hiAsk = await request(app)
+      .post("/api/assistant/ask")
+      .send({
+        message: "hi",
+        context_module: "datasheets",
+        fallback_datasheet: {
+          original_filename: "LM7805.pdf",
+          chunks: [{ page_number: 4, section_title: "6.1 Absolute Maximum Ratings", content: "DC input voltage 35 V" }],
+        },
+      });
+    expect(hiAsk.status).toBe(200);
+    expect(hiAsk.body.answer).toContain("ElectroDesk AI Assistant");
   });
 });

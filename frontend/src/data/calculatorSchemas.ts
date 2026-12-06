@@ -17,6 +17,8 @@ export interface CalcDefinition {
   title: string;
   description: string;
   fields: CalcField[];
+  requiredRule?: string;
+  expectedOutputs?: string[];
 }
 
 export const ELECTRONICS_CALCULATORS: CalcDefinition[] = [
@@ -26,11 +28,13 @@ export const ELECTRONICS_CALCULATORS: CalcDefinition[] = [
     category: "Basic Electronics",
     title: "Ohm's Law & Power",
     description: "Enter any two quantities (V, I, R, or P) to solve the remaining two.",
+    requiredRule: "Provide any 2 of the 4 fields (Voltage, Current, Resistance, Power).",
+    expectedOutputs: ["Voltage (V)", "Current (A / mA)", "Resistance (Ω)", "Power (W / mW)"],
     fields: [
-      { key: "voltage", label: "Voltage (V)", type: "number", defaultValue: "12", unitKey: "voltage_unit", units: ["mV", "V", "kV"], defaultUnit: "V" },
-      { key: "current", label: "Current (I)", type: "number", defaultValue: "", unitKey: "current_unit", units: ["uA", "mA", "A"], defaultUnit: "A", placeholder: "Leave blank to solve" },
-      { key: "resistance", label: "Resistance (R)", type: "number", defaultValue: "1000", unitKey: "resistance_unit", units: ["mOhm", "Ohm", "kOhm", "MOhm"], defaultUnit: "Ohm" },
-      { key: "power", label: "Power (P)", type: "number", defaultValue: "", unitKey: "power_unit", units: ["mW", "W"], defaultUnit: "W", placeholder: "Optional" },
+      { key: "voltage", label: "Voltage (V)", type: "number", defaultValue: "12", unitKey: "voltage_unit", units: ["mV", "V", "kV"], defaultUnit: "V", required: false },
+      { key: "current", label: "Current (I)", type: "number", defaultValue: "", unitKey: "current_unit", units: ["uA", "mA", "A"], defaultUnit: "A", placeholder: "Leave blank to solve", required: false },
+      { key: "resistance", label: "Resistance (R)", type: "number", defaultValue: "1000", unitKey: "resistance_unit", units: ["mOhm", "Ohm", "kOhm", "MOhm"], defaultUnit: "Ohm", required: false },
+      { key: "power", label: "Power (P)", type: "number", defaultValue: "", unitKey: "power_unit", units: ["mW", "W"], defaultUnit: "W", placeholder: "Optional", required: false },
     ],
   },
   {
@@ -426,7 +430,7 @@ export const ELECTRONICS_CALCULATORS: CalcDefinition[] = [
       { key: "v_in", label: "Input Voltage (V)", type: "number", defaultValue: "5" },
       { key: "r1", label: "Top Resistor R1", type: "number", defaultValue: "10", unitKey: "r1_unit", units: ["Ohm", "kOhm", "MOhm"], defaultUnit: "kOhm" },
       { key: "r2", label: "Bottom Resistor R2", type: "number", defaultValue: "20", unitKey: "r2_unit", units: ["Ohm", "kOhm", "MOhm"], defaultUnit: "kOhm" },
-      { key: "r_load", label: "Optional Load Resistance", type: "number", defaultValue: "", unitKey: "r_load_unit", units: ["Ohm", "kOhm", "MOhm"], defaultUnit: "kOhm", placeholder: "Optional" },
+      { key: "r_load", label: "Optional Load Resistance", type: "number", defaultValue: "", unitKey: "r_load_unit", units: ["Ohm", "kOhm", "MOhm"], defaultUnit: "kOhm", placeholder: "Optional", required: false },
     ],
   },
   {
@@ -579,3 +583,80 @@ export const UNIT_CONVERTER_OPTIONS: Record<string, string[]> = {
   length: ["um", "mm", "cm", "m", "mil", "inch"],
   pcb_dimension: ["um", "mm", "mil", "inch"],
 };
+
+const EXPECTED_OUTPUTS_BY_ID: Record<string, string[]> = {
+  ohms_law: ["Voltage (V)", "Current (A / mA)", "Resistance (Ω)", "Power (W / mW)"],
+  voltage: ["Voltage Drop (V / mV)"],
+  current: ["Steady-State Current (A / mA / µA)"],
+  resistance: ["Exact Resistance (Ω)", "Nearest E24 Standard Value (Ω)"],
+  power: ["DC Power (W / mW)"],
+  series_resistance: ["Total Equivalent Resistance (Ω)", "Component Count"],
+  parallel_resistance: ["Total Parallel Resistance (Ω)", "Component Count"],
+  series_capacitance: ["Total Series Capacitance (F / µF / nF)"],
+  parallel_capacitance: ["Total Parallel Capacitance (F / µF / nF)"],
+  series_inductance: ["Total Series Inductance (H / mH / µH)"],
+  led_resistor: ["Exact Series Resistor (Ω)", "Nearest Standard E24 (Ω)", "Actual LED Current (mA)", "Resistor Power & Wattage Rating"],
+  e_series_lookup: ["Nearest Preferred Resistor (Ω)", "Standard Series Tolerance (%)", "Approximation Error (%)"],
+  battery_backup_time: ["Theoretical Runtime (h)", "Practical Runtime (h)", "Usable Energy (Wh)", "Discharge Current (A)", "Cutoff Voltage (V)"],
+  battery_capacity: ["Minimum Required Capacity (Ah)", "Recommended Practical Capacity (Ah)", "Total Energy Required (Wh)"],
+  battery_energy_wh: ["Stored Energy (Wh / kWh / J)"],
+  series_battery: ["Nominal Pack Voltage (V)", "Full-Charge Voltage (V)", "Cutoff Voltage (V)", "Pack Energy (Wh)"],
+  parallel_battery: ["Total Capacity (Ah)", "Max Continuous Current (A)", "Pack Voltage (V)"],
+  battery_discharge_current: ["Battery Draw Current (A)", "Discharge C-Rate", "Estimated Runtime (h)"],
+  battery_c_rating: ["Max Discharge Current (A)", "Min Full-Load Duration (min)"],
+  battery_runtime: ["Theoretical Runtime (h)", "Practical Runtime (h)", "Usable Energy (Wh)", "Cutoff Voltage (V)"],
+  dc_load_power: ["Average Current (mA)", "Average Power (mW)", "Daily Energy Budget (mWh / mAh)"],
+  battery_charge_time: ["Estimated Charge Time (h)", "CC Phase Time (h)", "Charge Rate (C)"],
+  linear_reg_dissipation: ["Power Dissipated as Heat (W)", "Efficiency (%)", "Output Power (W)"],
+  ldo_thermal: ["Power Dissipated (W)", "Estimated Junction Temp TJ (°C)", "Thermal Headroom (°C)"],
+  buck_converter: ["Duty Cycle (%)", "Estimated Inductor Peak/Ripple Current (A)", "Input Current (A)", "Thermal Loss (W)"],
+  boost_converter: ["Duty Cycle (%)", "Peak Switch Current (A)", "Average Input Current (A)", "Efficiency Loss (W)"],
+  psu_current_req: ["Nominal Current (A)", "Recommended PSU Current Rating (A)", "Minimum Supply Power (W)"],
+  voltage_regulation: ["Load/Line Regulation (%)", "Worst-Case Voltage Deviation (V)"],
+  heat_dissipation: ["Max Allowable Heatsink RθSA (°C/W)", "Temperature Margin (°C)"],
+  series_parallel_power: ["Total Pack Voltage (V)", "Total Capacity (Ah)", "Total Power/Energy (Wh)"],
+  voltage_divider: ["Loaded & Unloaded Vout (V)", "Divider Quiescent Current (mA)", "Thevenin Impedance Rth (Ω)"],
+  pullup_resistor: ["Min R_pullup (Ω)", "Max R_pullup for Leakage & Rise Time (Ω)", "Recommended Standard Value (Ω)"],
+  pulldown_resistor: ["Max R_pulldown (Ω)", "Recommended Standard Value (Ω)", "Static Pull-Down Current (mA)"],
+  rc_time_constant: ["Time Constant τ (ms)", "63.2% Charge Time (1τ)", "99.3% Settling Time (5τ)"],
+  rc_lowpass: ["Cutoff Frequency fc (-3 dB)", "Phase Shift at fc (-45°)", "Passband/Stopband Roll-off (-20 dB/dec)"],
+  rc_highpass: ["Cutoff Frequency fc (-3 dB)", "Phase Shift at fc (+45°)", "Lower-Band Attenuation"],
+  mosfet_gate_resistor: ["Peak Gate Current (A)", "Switching Rise/Fall Estimate (ns)", "Gate Drive Power Loss (mW)"],
+  bjt_base_resistor: ["Required Base Current Ib (mA)", "Recommended Base Resistor Rb (Ω)", "Nearest E24 Resistor (Ω)"],
+  relay_driver: ["Base Resistor Rb (Ω)", "Minimum Transistor Ic Rating (mA)", "Flyback Diode Peak Current (mA)"],
+  transistor_switching: ["Conduction Power Loss (mW)", "Switching Loss Estimate (mW)", "Total Device Dissipation (mW)"],
+  adc_scaling: ["Scaled Divider Ratio", "Max Readable Input Voltage (V)", "ADC Voltage Resolution (mV/LSB)"],
+  pwm_calculator: ["PWM Frequency (Hz / kHz)", "Period (µs)", "Duty Cycle (%)", "Effective Timer Resolution (bits)"],
+  trace_width: ["Required Trace Width (mm & mil)", "Trace Cross-Section Area (mil²)", "DC Resistance (mΩ)", "Voltage Drop (V) & Power Loss (W)"],
+  impedance: ["Single-Ended Z0 (Ω)", "Differential Zdiff (Ω)", "Effective Er & Propagation Delay (ps/mm)"],
+  diff_pair_spacing: ["Recommended Trace Width W (mm & mil)", "Calculated Zdiff (Ω)", "Even/Odd Mode Impedance (Ω)"],
+  via_current: ["Max Current Capacity (A)", "Via Barrel Cross-Section Area (mil²)"],
+  via_resistance: ["DC Via Resistance (mΩ)", "Estimated Via Inductance (nH)"],
+  copper_weight: ["Thickness (µm, mm, mil)", "Sheet Resistance (mΩ/sq)"],
+  layer_stackup: ["Total Board Thickness (mm)", "Dielectric Breakdown Margin"],
+  track_voltage_drop: ["Track Resistance (mΩ)", "Voltage Drop (mV)", "Power Loss (mW)"],
+  pcb_thermal: ["Estimated Board Temp Rise (°C)", "Final Surface Temp (°C)"],
+  pcb_power_dissipation: ["Max Allowed Dissipation (W)", "Required Copper/Airflow Guidance"],
+  annular_ring: ["Finished Annular Ring (mm & mil)", "IPC Class 2/3 Pass Check"],
+  pcb_clearance: ["Minimum Conductor Spacing (mm & mil)", "IPC-2221 Voltage Table Reference"],
+  drill_size: ["Recommended Finished Drill Size (mm)", "Min Pad Diameter (mm)"],
+  pad_footprint: ["IPC-7351 Pad Length/Width (mm)", "Pad Pitch & Courtyard Dimensions (mm)"],
+};
+
+export function getCalculatorGuidance(def: CalcDefinition): {
+  requiredFields: string[];
+  optionalFields: string[];
+  requiredRule: string;
+  expectedOutputs: string[];
+} {
+  const requiredFields = def.fields.filter((f) => f.required !== false).map((f) => f.label);
+  const optionalFields = def.fields.filter((f) => f.required === false).map((f) => f.label);
+  const requiredRule =
+    def.requiredRule ||
+    (optionalFields.length > 0
+      ? `Required: ${requiredFields.join(", ")}. Optional: ${optionalFields.join(", ")}.`
+      : `All ${requiredFields.length} marked (*) parameters are required.`);
+  const expectedOutputs =
+    def.expectedOutputs || EXPECTED_OUTPUTS_BY_ID[def.id] || ["Calculated values, formula used, and step-by-step derivation"];
+  return { requiredFields, optionalFields, requiredRule, expectedOutputs };
+}

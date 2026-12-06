@@ -1,7 +1,7 @@
 import { parseJsonField, query } from "../db/database.js";
 import { runCalculation } from "./calculatorEngine.js";
 import { retrieveRelevantChunks, type StoredChunk } from "./datasheetService.js";
-import { LLMProvider } from "./llmProvider.js";
+import { LLMProvider, tokenizeTechnicalText } from "./llmProvider.js";
 import { runPcbCalculation } from "./pcbEngine.js";
 
 function detectAndRunCalculations(queryText: string): Array<Record<string, any>> {
@@ -150,6 +150,10 @@ export async function consultAssistant(params: {
   datasheetId?: number | null;
   userId?: number | null;
   contextModule?: string;
+  fallbackDatasheet?: {
+    original_filename: string;
+    chunks: Array<{ page_number: number; section_title: string; content: string }>;
+  } | null;
 }): Promise<Record<string, any>> {
   const calcs = detectAndRunCalculations(params.queryText);
   const allComps = await query<Record<string, any>>("SELECT * FROM components");
@@ -209,6 +213,25 @@ export async function consultAssistant(params: {
         });
         dsContext += `\n[Datasheet ${ds.original_filename} Page ${chunk.page_number}]\n${chunk.content.slice(0, 700)}\n`;
       }
+    }
+  }
+
+  if (!dsContext && params.fallbackDatasheet?.chunks?.length) {
+    const fbChunks: StoredChunk[] = params.fallbackDatasheet.chunks.map((c) => ({
+      page_number: c.page_number,
+      section_title: c.section_title || `Page ${c.page_number}`,
+      content: c.content,
+      tokens: tokenizeTechnicalText(c.content),
+      embedding: null,
+    }));
+    const top = await retrieveRelevantChunks(params.queryText, fbChunks, params.llm, 4);
+    for (const { chunk } of top) {
+      citations.push({
+        source: `${params.fallbackDatasheet.original_filename} [Page ${chunk.page_number}]`,
+        page_number: chunk.page_number,
+        excerpt: chunk.content.slice(0, 240),
+      });
+      dsContext += `\n[Datasheet ${params.fallbackDatasheet.original_filename} Page ${chunk.page_number}]\n${chunk.content.slice(0, 700)}\n`;
     }
   }
 
@@ -281,11 +304,22 @@ export async function consultAssistant(params: {
   }
 
   if (!sections.length) {
-    sections.push(
-      "No matching component, uploaded datasheet excerpt, or deterministic formula trigger was detected for this query in offline mode. " +
-        "Try including a part number (e.g., `ESP32-WROOM-32`, `AMS1117-3.3`, `IRLZ44N`), selecting an uploaded datasheet, asking a calculation " +
-        "(e.g., `LED resistor 5V 20mA` or `battery backup 12V 7Ah 10W`), or configuring an LLM API key in **Settings** for full conversational synthesis."
-    );
+    const isGreeting = /^(hi|hello|hey|help|yo|greetings)\b/i.test(params.queryText.trim());
+    if (isGreeting) {
+      sections.push(
+        "Hello! I'm **ElectroDesk AI Assistant** (grounded in deterministic engineering formulas, component catalog records, and your uploaded datasheets).\n\n" +
+          "You can ask me:\n" +
+          "- **Calculations:** `LED resistor for 5V 20mA`, `battery backup 12V 7Ah 15W`, `PCB trace width 3A`, `voltage divider 5V 10k 10k`\n" +
+          "- **Datasheet Q&A:** Upload or select a datasheet (e.g., `LM340`, `LM7805`, `STM32`) and ask about ratings, dropout voltage, or pinout\n" +
+          "- **Compatibility & Parts:** `Can I connect 5V sensor to ESP32?` or ask about parts like `AMS1117-3.3`, `ESP32-WROOM-32`, `IRLZ44N`"
+      );
+    } else {
+      sections.push(
+        "No matching component, uploaded datasheet excerpt, or deterministic formula trigger was detected for this query in offline mode. " +
+          "Try including a part number (e.g., `ESP32-WROOM-32`, `AMS1117-3.3`, `IRLZ44N`), selecting an uploaded datasheet, asking a calculation " +
+          "(e.g., `LED resistor 5V 20mA` or `battery backup 12V 7Ah 10W`), or configuring an LLM API key in **Settings** for full conversational synthesis."
+      );
+    }
   }
 
   return {

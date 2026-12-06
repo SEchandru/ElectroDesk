@@ -291,10 +291,16 @@ export function extractStructuredSummary(
   ]);
   const pinHit = findWithPage(pages, [/(\d{1,3})[- ]?(?:pin|lead)\s+(?:package|LQFP|QFN|SOIC|DIP|SOT|TQFP|TO-220|TO-263|DDPAK)/i]);
 
-  const ifaceList = ["UART", "USART", "SPI", "I2C", "I²C", "CAN", "USB", "PWM", "ADC", "DAC", "SDIO", "Ethernet", "Wi-Fi", "Bluetooth", "BLE", "SWD", "JTAG"];
-  const interfaces = ifaceList.filter((iface) =>
-    new RegExp(`\\b${iface.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(fullText)
-  );
+  const caseSensitiveIfaces = ["UART", "USART", "SPI", "I2C", "I²C", "CAN", "USB", "PWM", "ADC", "DAC", "SDIO", "BLE", "SWD", "JTAG"];
+  const caseInsensitiveIfaces = ["Ethernet", "Wi-Fi", "Bluetooth"];
+  const interfaces = [
+    ...caseSensitiveIfaces.filter((iface) =>
+      new RegExp(`\\b${iface.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(fullText)
+    ),
+    ...caseInsensitiveIfaces.filter((iface) =>
+      new RegExp(`\\b${iface.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(fullText)
+    ),
+  ];
 
   const notSpec = { value: "Not specified in extracted text", page: null };
   const generalSpecs: Record<string, any> = {

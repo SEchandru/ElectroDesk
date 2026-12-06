@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, BookmarkPlus, Layers, Copy } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, useToast } from "../components/ui";
-import type { CalcDefinition } from "../data/calculatorSchemas";
+import { getCalculatorGuidance, type CalcDefinition } from "../data/calculatorSchemas";
 
 const PCB_TOOLS: CalcDefinition[] = [
   {
@@ -207,9 +207,9 @@ const PCB_TOOLS: CalcDefinition[] = [
           { value: "1206", label: "1206 Imperial" },
         ],
       },
-      { key: "custom_length_mm", label: "Custom Body Length L (mm)", type: "number", defaultValue: "", placeholder: "Leave blank for preset" },
-      { key: "terminal_length_mm", label: "Custom Terminal Length T (mm)", type: "number", defaultValue: "" },
-      { key: "terminal_width_mm", label: "Custom Terminal Width W (mm)", type: "number", defaultValue: "" },
+      { key: "custom_length_mm", label: "Custom Body Length L (mm)", type: "number", defaultValue: "", placeholder: "Leave blank for preset", required: false },
+      { key: "terminal_length_mm", label: "Custom Terminal Length T (mm)", type: "number", defaultValue: "", required: false },
+      { key: "terminal_width_mm", label: "Custom Terminal Width W (mm)", type: "number", defaultValue: "", required: false },
     ],
   },
 ];
@@ -321,40 +321,68 @@ export const PcbAssistantPage: React.FC = () => {
               <p className="text-xs text-muted-foreground">{currentDef.description}</p>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleRun} className="space-y-4">
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {currentDef.fields.map((f) => (
-                    <div key={f.key}>
-                      <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
-                      {f.type === "select" ? (
-                        <Select
-                          value={inputs[f.key] ?? f.defaultValue}
-                          onChange={(e) => setInputs((p) => ({ ...p, [f.key]: e.target.value }))}
-                          className="mt-1"
-                        >
-                          {f.options?.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </Select>
-                      ) : (
-                        <Input
-                          type={f.type}
-                          step="any"
-                          value={inputs[f.key] ?? ""}
-                          placeholder={f.placeholder}
-                          onChange={(e) => setInputs((p) => ({ ...p, [f.key]: e.target.value }))}
-                          className="mt-1"
-                        />
-                      )}
+              {(() => {
+                const guidance = getCalculatorGuidance(currentDef);
+                return (
+                  <form onSubmit={handleRun} className="space-y-4">
+                    <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-3 text-xs space-y-1.5">
+                      <div>
+                        <span className="font-semibold text-sky-400">Required Parameters: </span>
+                        <span className="text-muted-foreground">{guidance.requiredRule}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-emerald-400 mr-1">Expected Outputs:</span>
+                        {guidance.expectedOutputs.map((out) => (
+                          <Badge key={out} tone="green" className="text-[10px]">
+                            {out}
+                          </Badge>
+                        ))}
+                      </div>
                     </div>
-                  ))}
-                </div>
-                <Button type="submit" disabled={running}>
-                  {running ? "Computing..." : "Run PCB Calculation"}
-                </Button>
-              </form>
+
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      {currentDef.fields.map((f) => (
+                        <div key={f.key}>
+                          <label className="text-xs font-medium text-muted-foreground">
+                            {f.label}
+                            {f.required !== false ? (
+                              <span className="text-rose-400 ml-1" title="Required parameter">*</span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground/80 ml-1">(Optional)</span>
+                            )}
+                          </label>
+                          {f.type === "select" ? (
+                            <Select
+                              value={inputs[f.key] ?? f.defaultValue}
+                              onChange={(e) => setInputs((p) => ({ ...p, [f.key]: e.target.value }))}
+                              className="mt-1"
+                            >
+                              {f.options?.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </Select>
+                          ) : (
+                            <Input
+                              type={f.type}
+                              step="any"
+                              required={f.required !== false}
+                              value={inputs[f.key] ?? ""}
+                              placeholder={f.placeholder}
+                              onChange={(e) => setInputs((p) => ({ ...p, [f.key]: e.target.value }))}
+                              className="mt-1"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <Button type="submit" disabled={running}>
+                      {running ? "Computing..." : "Run PCB Calculation"}
+                    </Button>
+                  </form>
+                );
+              })()}
             </CardContent>
           </Card>
 

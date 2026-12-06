@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ELECTRONICS_CALCULATORS, UNIT_CONVERTER_OPTIONS } from "./calculatorSchemas";
+import { ELECTRONICS_CALCULATORS, UNIT_CONVERTER_OPTIONS, getCalculatorGuidance } from "./calculatorSchemas";
 
 describe("ElectroDesk Calculator Schemas", () => {
   it("contains all required calculator categories", () => {
@@ -25,5 +25,15 @@ describe("ElectroDesk Calculator Schemas", () => {
     expect(battery.length).toBe(10);
     expect(power.length).toBe(8);
     expect(embedded.length).toBe(12);
+  });
+
+  it("provides required parameters and expected outputs guidance for every calculator", () => {
+    for (const calc of ELECTRONICS_CALCULATORS) {
+      const g = getCalculatorGuidance(calc);
+      expect(g.requiredRule.length).toBeGreaterThan(5);
+      expect(g.expectedOutputs.length).toBeGreaterThan(0);
+    }
+    const ohm = ELECTRONICS_CALCULATORS.find((c) => c.id === "ohms_law")!;
+    expect(getCalculatorGuidance(ohm).requiredRule).toContain("any 2");
   });
 });

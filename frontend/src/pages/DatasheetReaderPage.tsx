@@ -2,6 +2,12 @@ import React, { useEffect, useState } from "react";
 import { FileText, Upload, Send, Trash2, GitCompare, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import {
+  findCachedDatasheet,
+  getCachedDatasheets,
+  removeCachedDatasheet,
+  saveCachedDatasheet,
+} from "../lib/datasheetCache";
+import {
   Badge,
   Button,
   Card,
@@ -49,12 +55,24 @@ export const DatasheetReaderPage: React.FC = () => {
         apiRequest<any[]>("/api/datasheets"),
         apiRequest<any[]>("/api/projects"),
       ]);
-      setDatasheets(dsList);
+      const cached = getCachedDatasheets();
+      const merged = [...dsList];
+      for (const c of cached) {
+        if (!merged.some((d) => Number(d.id) === Number(c.id) && d.original_filename === c.original_filename)) {
+          merged.push(c);
+        }
+      }
+      setDatasheets(merged);
       setProjects(projList);
-      if (dsList.length > 0 && !selectedId) {
-        setSelectedId(dsList[0].id);
+      if (merged.length > 0 && !selectedId) {
+        setSelectedId(merged[0].id);
       }
     } catch (err: any) {
+      const cached = getCachedDatasheets();
+      if (cached.length > 0) {
+        setDatasheets(cached);
+        if (!selectedId) setSelectedId(cached[0].id);
+      }
       toast(err.message, "error");
     }
   };
@@ -138,6 +156,7 @@ export const DatasheetReaderPage: React.FC = () => {
           }
         }
       }
+      saveCachedDatasheet(uploaded);
       toast(`Analyzed ${uploaded.original_filename} (${uploaded.page_count} pages)`, "success");
       setDatasheets((prev) => [uploaded, ...prev.filter((d) => d.id !== uploaded.id)]);
       setSelectedId(uploaded.id);
@@ -164,10 +183,28 @@ export const DatasheetReaderPage: React.FC = () => {
     setQuestion("");
     setAsking(true);
     try {
-      const res = await apiRequest<any>(`/api/datasheets/${selected.id}/ask`, {
-        method: "POST",
-        body: JSON.stringify({ question: q }),
-      });
+      let res: any;
+      try {
+        res = await apiRequest<any>(`/api/datasheets/${selected.id}/ask`, {
+          method: "POST",
+          body: JSON.stringify({ question: q }),
+        });
+      } catch (err: any) {
+        const cached = findCachedDatasheet(selected.id);
+        const chunks = selected.rag_chunks?.length ? selected.rag_chunks : cached?.rag_chunks;
+        if (chunks?.length && String(err?.message || "").toLowerCase().includes("not found")) {
+          res = await apiRequest<any>("/api/datasheets/ask-stateless", {
+            method: "POST",
+            body: JSON.stringify({
+              original_filename: selected.original_filename,
+              question: q,
+              chunks,
+            }),
+          });
+        } else {
+          throw err;
+        }
+      }
       setQaHistory((prev) => [...prev, { question: q, ...res }]);
     } catch (err: any) {
       toast(err.message, "error");
@@ -178,7 +215,8 @@ export const DatasheetReaderPage: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     try {
-      await apiRequest(`/api/datasheets/${id}`, { method: "DELETE" });
+      await apiRequest(`/api/datasheets/${id}`, { method: "DELETE" }).catch(() => {});
+      removeCachedDatasheet(id);
       toast("Datasheet deleted", "info");
       setDatasheets((prev) => prev.filter((d) => d.id !== id));
       if (selectedId === id) setSelectedId(null);

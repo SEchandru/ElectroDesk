@@ -15,7 +15,7 @@ import {
   type PdfPageInfo,
   type StoredChunk,
 } from "../services/datasheetService.js";
-import { LLMProvider } from "../services/llmProvider.js";
+import { LLMProvider, tokenizeTechnicalText } from "../services/llmProvider.js";
 
 const router = Router();
 const cfg = getConfig();
@@ -159,7 +159,13 @@ async function storeExtractedDatasheet(params: {
   );
 
   const ds = await queryOne<Record<string, any>>("SELECT * FROM datasheets WHERE id = ?", [dsId]);
-  return serializeDatasheet(ds!, true);
+  const serialized = serializeDatasheet(ds!, true);
+  serialized.rag_chunks = chunks.slice(0, 120).map((c) => ({
+    page_number: c.page_number,
+    section_title: c.section_title,
+    content: c.content.slice(0, 1500),
+  }));
+  return serialized;
 }
 
 router.post("/upload", resolveWorkspaceUser, upload.single("file"), async (req: AuthedRequest, res, next) => {
@@ -377,6 +383,48 @@ router.post("/compare", resolveWorkspaceUser, async (req: AuthedRequest, res, ne
         interfaces: parsedSummaries[i].interfaces || [],
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const statelessAskSchema = z.object({
+  original_filename: z.string().trim().min(1).max(255),
+  question: z.string().trim().min(2).max(1000),
+  chunks: z
+    .array(
+      z.object({
+        page_number: z.number().int().positive(),
+        section_title: z.string().default(""),
+        content: z.string().min(1),
+      })
+    )
+    .min(1)
+    .max(200),
+});
+
+router.post("/ask-stateless", resolveWorkspaceUser, async (req: AuthedRequest, res, next) => {
+  try {
+    const parsed = statelessAskSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(422).json({ detail: parsed.error.issues });
+      return;
+    }
+    const chunks: StoredChunk[] = parsed.data.chunks.map((c) => ({
+      page_number: c.page_number,
+      section_title: c.section_title || `Page ${c.page_number}`,
+      content: c.content,
+      tokens: tokenizeTechnicalText(c.content),
+      embedding: null,
+    }));
+    const llm = await getLlmForUser(req.user!.id);
+    const result = await answerDatasheetQuestion(
+      parsed.data.question,
+      parsed.data.original_filename,
+      chunks,
+      llm
+    );
+    res.json(result);
   } catch (err) {
     next(err);
   }

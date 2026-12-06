@@ -69,10 +69,18 @@ function sanitizeParam(val: unknown): string | number | Uint8Array | null {
 
 function persistSqlite(): void {
   if (!sqliteDb || !sqlitePath || sqlitePath === ":memory:") return;
-  const dir = path.dirname(sqlitePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const data = sqliteDb.export();
-  fs.writeFileSync(sqlitePath, Buffer.from(data));
+  try {
+    const dir = path.dirname(sqlitePath);
+    fs.mkdirSync(dir, { recursive: true });
+    const data = sqliteDb.export();
+    fs.writeFileSync(sqlitePath, Buffer.from(data));
+  } catch (err: any) {
+    if (IS_SERVERLESS) {
+      console.warn("[ElectroDesk SQLite Persist Warning]", err?.message || err);
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function initDatabaseConnection(): Promise<DriverKind> {
