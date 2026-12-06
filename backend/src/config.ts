@@ -117,7 +117,11 @@ export function getConfig(): AppConfig {
 
 export function ensureUploadDir(subDir?: string): string {
   const cfg = getConfig();
-  const target = subDir ? path.join(cfg.uploadDir, subDir) : cfg.uploadDir;
+  let baseDir = cfg.uploadDir;
+  if (IS_SERVERLESS && !path.isAbsolute(baseDir)) {
+    baseDir = path.join(TMP_DIR, baseDir);
+  }
+  const target = subDir ? path.join(baseDir, subDir) : baseDir;
   fs.mkdirSync(target, { recursive: true });
   return target;
 }

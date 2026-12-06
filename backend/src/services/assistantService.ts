@@ -89,9 +89,12 @@ function detectAndRunCalculations(queryText: string): Array<Record<string, any>>
     }
   }
 
-  if (q.includes("ohm") && !q.includes("led") && !q.includes("divider")) {
+  const hasOhmHint =
+    q.includes("ohm") ||
+    (/\bv\b/.test(q) && (/\b(kohm|ohm|ma|a)\b/.test(q) || /\b\d+(?:\.\d+)?k\b/.test(q)));
+  if (hasOhmHint && !q.includes("led") && !q.includes("divider") && !q.includes("battery") && !q.includes("trace")) {
     const mv = q.match(/(\d+(?:\.\d+)?)\s*v\b/);
-    const mr = q.match(/(\d+(?:\.\d+)?)\s*(kohm|ohm)\b/);
+    const mr = q.match(/(\d+(?:\.\d+)?)\s*(kohm|k|ohm)\b/);
     const mi = q.match(/(\d+(?:\.\d+)?)\s*(ma|a)\b/);
     const inp: Record<string, any> = {};
     if (mv) {
@@ -100,7 +103,7 @@ function detectAndRunCalculations(queryText: string): Array<Record<string, any>>
     }
     if (mr) {
       inp.resistance = Number(mr[1]);
-      inp.resistance_unit = mr[2] === "kohm" ? "kOhm" : "Ohm";
+      inp.resistance_unit = mr[2].startsWith("k") ? "kOhm" : "Ohm";
     }
     if (mi) {
       inp.current = Number(mi[1]);
@@ -162,8 +165,28 @@ export async function consultAssistant(params: {
   const citations: Array<Record<string, any>> = [];
   let dsContext = "";
 
+  const targetDsIds: number[] = [];
   if (params.datasheetId) {
-    const dsRows = await query<Record<string, any>>("SELECT * FROM datasheets WHERE id = ?", [params.datasheetId]);
+    targetDsIds.push(params.datasheetId);
+  } else if (params.userId !== null && params.userId !== undefined) {
+    const userSheets = await query<Record<string, any>>(
+      "SELECT id, part_number, original_filename FROM datasheets WHERE user_id = ? ORDER BY created_at DESC LIMIT 5",
+      [params.userId]
+    );
+    const matchedSheets = userSheets.filter((s) => {
+      const pn = String(s.part_number || "").toUpperCase();
+      const fn = String(s.original_filename || "").toUpperCase();
+      return (pn && qUp.includes(pn)) || (fn && qUp.includes(fn.replace(/\.PDF$/i, "")));
+    });
+    if (matchedSheets.length > 0) {
+      targetDsIds.push(Number(matchedSheets[0].id));
+    } else if (userSheets.length > 0 && !calcs.length && !matchedComps.length) {
+      targetDsIds.push(Number(userSheets[0].id));
+    }
+  }
+
+  for (const dsId of targetDsIds) {
+    const dsRows = await query<Record<string, any>>("SELECT * FROM datasheets WHERE id = ?", [dsId]);
     const ds = dsRows[0];
     if (ds && (params.userId === null || params.userId === undefined || Number(ds.user_id) === params.userId)) {
       const rawChunks = await query<Record<string, any>>(

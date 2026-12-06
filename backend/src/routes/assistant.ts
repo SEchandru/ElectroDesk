@@ -8,7 +8,7 @@ import { LLMProvider } from "../services/llmProvider.js";
 const router = Router();
 
 const askSchema = z.object({
-  message: z.string().trim().min(2).max(2000),
+  message: z.string().trim().min(1).max(2000),
   conversation_id: z.number().int().nullable().optional().default(null),
   project_id: z.number().int().nullable().optional().default(null),
   datasheet_id: z.number().int().nullable().optional().default(null),
@@ -32,24 +32,36 @@ router.post("/ask", resolveWorkspaceUser, async (req: AuthedRequest, res, next) 
 
     let convId = parsed.data.conversation_id;
     let convDatasheetId = parsed.data.datasheet_id;
+    let safeProjectId = parsed.data.project_id;
     const now = new Date().toISOString();
+
+    if (safeProjectId) {
+      const proj = await queryOne("SELECT id FROM projects WHERE id = ? AND user_id = ?", [safeProjectId, uid]);
+      if (!proj) safeProjectId = null;
+    }
+    if (convDatasheetId) {
+      const ds = await queryOne("SELECT id FROM datasheets WHERE id = ? AND user_id = ?", [convDatasheetId, uid]);
+      if (!ds) convDatasheetId = null;
+    }
 
     if (convId) {
       const conv = await queryOne<Record<string, any>>(
         "SELECT * FROM ai_conversations WHERE id = ? AND user_id = ?",
         [convId, uid]
       );
-      if (!conv) {
-        res.status(404).json({ detail: "Conversation not found" });
-        return;
+      if (conv) {
+        if (!convDatasheetId) convDatasheetId = conv.datasheet_id ?? null;
+        await execute("UPDATE ai_conversations SET updated_at = ? WHERE id = ?", [now, convId]);
+      } else {
+        convId = null;
       }
-      if (!convDatasheetId) convDatasheetId = conv.datasheet_id ?? null;
-      await execute("UPDATE ai_conversations SET updated_at = ? WHERE id = ?", [now, convId]);
-    } else {
+    }
+
+    if (!convId) {
       convId = await insert(
         `INSERT INTO ai_conversations (user_id, project_id, datasheet_id, title, context_module, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [uid, parsed.data.project_id, parsed.data.datasheet_id, parsed.data.message.slice(0, 70), parsed.data.context_module, now, now]
+        [uid, safeProjectId, convDatasheetId, parsed.data.message.slice(0, 70), parsed.data.context_module, now, now]
       );
     }
 

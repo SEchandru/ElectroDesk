@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import initSqlJs, { type Database as SqlJsDatabase } from "sql.js";
 import pg from "pg";
-import { getConfig } from "../config.js";
+import { getConfig, IS_SERVERLESS } from "../config.js";
 
 const require = createRequire(import.meta.url);
 
@@ -31,14 +32,25 @@ function normalizePgUrl(url: string): string {
   return url;
 }
 
-function normalizeSqlitePath(url: string): string {
-  if (url.startsWith("sqlite:///")) {
-    return url.slice("sqlite:///".length);
-  }
+export function normalizeSqlitePath(url: string, platform: string = process.platform): string {
+  let resolved = url;
   if (url.startsWith("sqlite://")) {
-    return url.slice("sqlite://".length);
+    const rest = url.slice("sqlite://".length);
+    if (rest === ":memory:" || rest === "/:memory:") {
+      return ":memory:";
+    }
+    if (platform === "win32" && /^\/[A-Za-z]:/.test(rest)) {
+      resolved = rest.slice(1);
+    } else if (rest.startsWith("/./")) {
+      resolved = rest.slice(1);
+    } else {
+      resolved = rest;
+    }
   }
-  return url;
+  if (resolved !== ":memory:" && IS_SERVERLESS && !path.isAbsolute(resolved)) {
+    return path.join(os.tmpdir(), resolved);
+  }
+  return resolved;
 }
 
 function toPgParams(sql: string): string {

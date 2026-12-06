@@ -18,9 +18,24 @@ export class LLMProvider {
       return { provider: "none", apiKey: "", model: "" };
     }
     if (
+      this.provider === "anthropic" ||
+      (this.provider === "auto" &&
+        (this.customApiKey.startsWith("sk-ant-") || Boolean(cfg.anthropicApiKey)))
+    ) {
+      const key = this.customApiKey || cfg.anthropicApiKey;
+      if (key) {
+        return {
+          provider: "anthropic",
+          apiKey: key,
+          model: this.customModel || cfg.anthropicModel,
+        };
+      }
+    }
+    if (
       this.provider === "openai" ||
       (this.provider === "auto" &&
-        (this.customApiKey.startsWith("sk-") || Boolean(cfg.openaiApiKey)))
+        ((this.customApiKey.startsWith("sk-") && !this.customApiKey.startsWith("sk-ant-")) ||
+          Boolean(cfg.openaiApiKey)))
     ) {
       const key = this.customApiKey || cfg.openaiApiKey;
       if (key) {
@@ -42,20 +57,6 @@ export class LLMProvider {
           provider: "gemini",
           apiKey: key,
           model: this.customModel || cfg.geminiModel,
-        };
-      }
-    }
-    if (
-      this.provider === "anthropic" ||
-      (this.provider === "auto" &&
-        (this.customApiKey.startsWith("sk-ant-") || Boolean(cfg.anthropicApiKey)))
-    ) {
-      const key = this.customApiKey || cfg.anthropicApiKey;
-      if (key) {
-        return {
-          provider: "anthropic",
-          apiKey: key,
-          model: this.customModel || cfg.anthropicModel,
         };
       }
     }

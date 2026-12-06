@@ -10,7 +10,8 @@ process.env.DATABASE_URL = `sqlite://${TEST_DB}`;
 process.env.LLM_PROVIDER = "none";
 
 const { app, initDbAndSeed } = await import("../src/app.js");
-const { disposeDatabase } = await import("../src/db/database.js");
+const { disposeDatabase, normalizeSqlitePath } = await import("../src/db/database.js");
+const { LLMProvider } = await import("../src/services/llmProvider.js");
 
 async function makeSamplePdfBuffer(partName = "LM7805X", manufacturer = "Texas Instruments"): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -488,5 +489,37 @@ describe("ElectroDesk Node.js Backend End-to-End Suite", () => {
     expect(savedList.body.some((s: any) => s.part_number === "LM340T-5.0/NOPB")).toBe(true);
     const savedDel = await request(app).delete(`/api/saved-components/${savedPost.body.id}`);
     expect(savedDel.status).toBe(200);
+  });
+
+  it("preserves POSIX /tmp sqlite paths without mkdir 'tmp', routes sk-ant keys properly, and recovers stale AI Assistant sessions", async () => {
+    expect(normalizeSqlitePath("sqlite:///tmp/electrodesk.sqlite", "linux")).toBe("/tmp/electrodesk.sqlite");
+    expect(normalizeSqlitePath("sqlite:///C:/temp/electrodesk.sqlite", "win32")).toBe("C:/temp/electrodesk.sqlite");
+    expect(normalizeSqlitePath("sqlite://:memory:", "linux")).toBe(":memory:");
+
+    const antLlm = new LLMProvider("auto", "sk-ant-api03-examplekey");
+    expect(antLlm.resolveActive().provider).toBe("anthropic");
+    const oaiLlm = new LLMProvider("auto", "sk-proj-examplekey");
+    expect(oaiLlm.resolveActive().provider).toBe("openai");
+
+    const staleConv = await request(app)
+      .post("/api/assistant/ask")
+      .send({
+        conversation_id: 999999,
+        message: "What is the dropout voltage of LM340?",
+        context_module: "global",
+      });
+    expect(staleConv.status).toBe(200);
+    expect(staleConv.body.conversation_id).toBeGreaterThan(0);
+    expect(staleConv.body.citations.length).toBeGreaterThan(0);
+
+    const ohmAsk = await request(app)
+      .post("/api/assistant/ask")
+      .send({
+        conversation_id: staleConv.body.conversation_id,
+        message: "What is current for 12V and 1kohm?",
+        context_module: "calculators",
+      });
+    expect(ohmAsk.status).toBe(200);
+    expect(ohmAsk.body.calculations.length).toBeGreaterThan(0);
   });
 });
