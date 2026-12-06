@@ -11,7 +11,6 @@ import {
   GitCompare,
   Layers,
   LayoutDashboard,
-  LogOut,
   Menu,
   Moon,
   Search,
@@ -39,7 +38,7 @@ const NAV_ITEMS = [
 ];
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, logout, theme, setThemeLocal } = useAuth();
+  const { user, theme, setThemeLocal } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState("");
@@ -119,16 +118,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <div className="border-t border-border p-3 space-y-2">
           <div className="flex items-center justify-between px-1">
             <div className="min-w-0">
-              <p className="truncate text-xs font-semibold">{user?.full_name}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{user?.email}</p>
+              <p className="truncate text-xs font-semibold">{user?.full_name || "Engineering Workspace"}</p>
+              <p className="truncate text-[11px] text-emerald-400">Open Workspace &bull; No Login Required</p>
             </div>
-            <button
-              onClick={logout}
-              title="Sign Out"
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-rose-400"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           </div>
         </div>
       </aside>

@@ -1,9 +1,8 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AuthProvider, useAuth } from "./context/AuthContext";
-import { ToastProvider, Skeleton } from "./components/ui";
+import { AuthProvider } from "./context/AuthContext";
+import { ToastProvider } from "./components/ui";
 import { Layout } from "./components/Layout";
-import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DatasheetReaderPage } from "./pages/DatasheetReaderPage";
 import { CalculatorsPage } from "./pages/CalculatorsPage";
@@ -17,23 +16,6 @@ import { SavedComponentsPage } from "./pages/SavedComponentsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 const AppRoutes: React.FC = () => {
-  const { user, loading } = useAuth();
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-6">
-        <div className="w-full max-w-md space-y-3">
-          <Skeleton className="h-10 w-48 mx-auto" />
-          <Skeleton className="h-32 w-full" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <AuthPage />;
-  }
-
   return (
     <Layout>
       <Routes>

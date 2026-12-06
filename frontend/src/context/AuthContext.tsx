@@ -36,8 +36,15 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const FALLBACK_USER: UserInfo = {
+  id: 1,
+  email: "workspace@electrodesk.local",
+  full_name: "Engineering Workspace",
+  role: "engineer",
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserInfo | null>(null);
+  const [user, setUser] = useState<UserInfo | null>(FALLBACK_USER);
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState<"dark" | "light">(
@@ -62,24 +69,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setTheme(s.theme);
       }
     } catch {
-      // ignore if logged out
+      // ignore if backend temporarily unreachable
     }
   };
 
   useEffect(() => {
     const init = async () => {
-      const token = getToken();
-      if (!token) {
-        setLoading(false);
-        return;
-      }
       try {
         const me = await apiRequest<UserInfo>("/api/auth/me");
         setUser(me);
         await refreshSettings();
       } catch {
-        setToken(null);
-        setUser(null);
+        if (getToken()) {
+          setToken(null);
+        }
+        setUser(FALLBACK_USER);
       } finally {
         setLoading(false);
       }
@@ -109,18 +113,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     setToken(null);
-    setUser(null);
-    setSettings(null);
+    apiRequest<UserInfo>("/api/auth/me")
+      .then((me) => setUser(me))
+      .catch(() => setUser(FALLBACK_USER));
+    refreshSettings();
   };
 
   const setThemeLocal = (t: "dark" | "light") => {
     setTheme(t);
-    if (user) {
-      apiRequest("/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({ theme: t }),
-      }).catch(() => {});
-    }
+    apiRequest("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({ theme: t }),
+    }).catch(() => {});
   };
 
   return (

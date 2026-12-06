@@ -1,1 +1,0 @@
-"""ElectroDesk Backend Application Package."""

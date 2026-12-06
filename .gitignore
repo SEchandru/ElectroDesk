@@ -1,22 +1,18 @@
-# Python & Backend
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-*.db
-*.sqlite3
-.env
-backend/storage/uploads/*
-!backend/storage/uploads/.gitkeep
-
-# Node & Frontend
+# Node & Backend
 node_modules/
 dist/
 *.tsbuildinfo
-.vercel/
+*.db
+*.sqlite
+*.sqlite3
+.env
 .env.local
 .env.*.local
+backend/storage/uploads/*
+!backend/storage/uploads/.gitkeep
+
+# Frontend / Vercel
+.vercel/
 
 # OS & Editors
 .DS_Store
