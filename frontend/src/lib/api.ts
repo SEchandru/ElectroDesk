@@ -72,8 +72,11 @@ export async function apiRequest<T = any>(
       const txt = await res.text();
       if (txt && (contentType.includes("text/html") || txt.trimStart().startsWith("<"))) {
         msg = `Backend API returned HTML (${res.status}). Check that the backend API route (/api) or VITE_API_URL is deployed.`;
+      } else if (res.status === 413) {
+        msg =
+          "Uploaded file exceeds the serverless HTTP payload limit (4.5 MB on Vercel). Try compacting the PDF or using client-side text extraction.";
       } else if (res.status === 405) {
-        msg = "API route returned 405 (Method Not Allowed). Ensure Vercel Root Directory is repo root '.' (not 'frontend') so /api/index.py runs, or set VITE_API_URL.";
+        msg = "API route returned 405 (Method Not Allowed). Ensure Vercel Root Directory is repo root '.' (not 'frontend') so /api/index.js runs, or set VITE_API_URL.";
       } else if (txt) {
         msg = txt.slice(0, 220);
       }

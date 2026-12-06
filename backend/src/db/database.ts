@@ -171,6 +171,44 @@ export async function insert(
   return Number(res[0]?.values?.[0]?.[0] ?? 0);
 }
 
+export async function batchInsert(
+  sql: string,
+  rowsParams: unknown[][]
+): Promise<void> {
+  if (!rowsParams.length) return;
+  if (driver === "postgres" && pgPool) {
+    const client = await pgPool.connect();
+    try {
+      const pgSql = toPgParams(sql);
+      await client.query("BEGIN");
+      for (const params of rowsParams) {
+        await client.query(pgSql, params.map(sanitizeParam));
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+  if (!sqliteDb) {
+    await initDatabaseConnection();
+  }
+  sqliteDb!.run("BEGIN TRANSACTION");
+  try {
+    for (const params of rowsParams) {
+      sqliteDb!.run(sql, params.map(sanitizeParam));
+    }
+    sqliteDb!.run("COMMIT");
+  } catch (err) {
+    sqliteDb!.run("ROLLBACK");
+    throw err;
+  }
+  persistSqlite();
+}
+
 export function parseJsonField<T>(val: unknown, fallback: T): T {
   if (val === null || val === undefined || val === "") return fallback;
   if (typeof val === "string") {

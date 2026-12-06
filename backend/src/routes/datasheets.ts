@@ -5,13 +5,14 @@ import { Router } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { ensureUploadDir, getConfig } from "../config.js";
-import { execute, insert, parseJsonField, query, queryOne } from "../db/database.js";
+import { batchInsert, execute, insert, parseJsonField, query, queryOne } from "../db/database.js";
 import { type AuthedRequest, decryptSecret, resolveWorkspaceUser } from "../security.js";
 import {
   answerDatasheetQuestion,
   chunkDatasheetPages,
   extractPdfPages,
   extractStructuredSummary,
+  type PdfPageInfo,
   type StoredChunk,
 } from "../services/datasheetService.js";
 import { LLMProvider } from "../services/llmProvider.js";
@@ -48,6 +49,7 @@ function serializeDatasheet(ds: Record<string, any>, includeSummary = false) {
     extraction_method: ds.extraction_method,
     ocr_status: ds.ocr_status,
     status: ds.status,
+    error_message: ds.error_message || "",
     component_name: ds.component_name,
     manufacturer: ds.manufacturer,
     part_number: ds.part_number,
@@ -62,10 +64,110 @@ function serializeDatasheet(ds: Record<string, any>, includeSummary = false) {
   return data;
 }
 
+const extractedUploadSchema = z.object({
+  original_filename: z.string().trim().min(1).max(255),
+  file_size: z.number().int().nonnegative().default(0),
+  project_id: z.number().int().positive().nullable().optional(),
+  pages: z
+    .array(
+      z.object({
+        page_number: z.number().int().positive(),
+        text: z.string().default(""),
+        method: z.string().default("client_text"),
+      })
+    )
+    .min(1)
+    .max(500),
+});
+
+async function storeExtractedDatasheet(params: {
+  userId: number;
+  projectId: number | null;
+  safeName: string;
+  originalFilename: string;
+  filePath: string;
+  fileSize: number;
+  sha256: string;
+  pages: PdfPageInfo[];
+  method: string;
+  ocrStatus: string;
+  errorMessage?: string;
+}) {
+  const {
+    userId,
+    projectId,
+    safeName,
+    originalFilename,
+    filePath,
+    fileSize,
+    sha256,
+    pages,
+    method,
+    ocrStatus,
+    errorMessage = "",
+  } = params;
+  const summary = extractStructuredSummary(pages, originalFilename);
+  const chunks = chunkDatasheetPages(pages);
+  const now = new Date().toISOString();
+
+  const dsId = await insert(
+    `INSERT INTO datasheets (user_id, project_id, filename, original_filename, file_path, file_size, sha256, page_count, extraction_method, ocr_status, status, error_message, component_name, manufacturer, part_number, category, package, summary_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      userId,
+      projectId,
+      safeName.slice(0, 255),
+      path.basename(originalFilename).slice(0, 255),
+      filePath.slice(0, 500),
+      fileSize,
+      sha256,
+      pages.length,
+      method.slice(0, 50),
+      ocrStatus.slice(0, 50),
+      chunks.length ? "ready" : "needs_ocr",
+      errorMessage,
+      String(summary.component_name || "").slice(0, 255),
+      String(summary.manufacturer || "").slice(0, 255),
+      String(summary.part_number || "").slice(0, 150),
+      String(summary.category || "General IC").slice(0, 100),
+      String(summary.package || "").slice(0, 100),
+      JSON.stringify(summary),
+      now,
+    ]
+  );
+
+  const llm = await getLlmForUser(userId);
+  let embeddings: number[][] | null = null;
+  if (chunks.length && llm.isLlmConfigured) {
+    embeddings = await llm.embedTexts(chunks.slice(0, 32).map((c) => c.content.slice(0, 3000)));
+  }
+
+  const chunkRows = chunks.map((ch, i) => [
+    dsId,
+    ch.page_number,
+    ch.chunk_index,
+    String(ch.section_title || "").slice(0, 255),
+    ch.content,
+    JSON.stringify(ch.tokens),
+    embeddings && i < embeddings.length ? JSON.stringify(embeddings[i]) : null,
+    now,
+  ]);
+  await batchInsert(
+    `INSERT INTO datasheet_extracts (datasheet_id, page_number, chunk_index, section_title, content, tokens_json, embedding_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    chunkRows
+  );
+
+  const ds = await queryOne<Record<string, any>>("SELECT * FROM datasheets WHERE id = ?", [dsId]);
+  return serializeDatasheet(ds!, true);
+}
+
 router.post("/upload", resolveWorkspaceUser, upload.single("file"), async (req: AuthedRequest, res, next) => {
   try {
     const file = req.file;
-    if (!file || !file.originalname || !file.originalname.toLowerCase().endsWith(".pdf")) {
+    const isPdfName = Boolean(file?.originalname && file.originalname.toLowerCase().endsWith(".pdf"));
+    const isPdfMime = file?.mimetype === "application/pdf";
+    if (!file || (!isPdfName && !isPdfMime)) {
       res.status(400).json({ detail: "Only PDF files (.pdf) are supported for datasheet analysis." });
       return;
     }
@@ -73,12 +175,18 @@ router.post("/upload", resolveWorkspaceUser, upload.single("file"), async (req: 
       res.status(400).json({ detail: "Uploaded PDF file is empty." });
       return;
     }
-    if (!file.buffer.subarray(0, 4).equals(Buffer.from("%PDF"))) {
+    if (!file.buffer.subarray(0, 1024).includes(Buffer.from("%PDF"))) {
       res.status(400).json({ detail: "Invalid PDF signature. Upload a valid PDF datasheet." });
       return;
     }
 
-    const projectId = req.body?.project_id ? Number(req.body.project_id) : null;
+    const rawProjectId = req.body?.project_id;
+    const parsedPid = rawProjectId !== undefined && rawProjectId !== "" ? Number(rawProjectId) : null;
+    if (parsedPid !== null && !Number.isFinite(parsedPid)) {
+      res.status(400).json({ detail: "Invalid project_id." });
+      return;
+    }
+    const projectId = parsedPid;
     if (projectId !== null) {
       const proj = await queryOne("SELECT id FROM projects WHERE id = ? AND user_id = ?", [projectId, req.user!.id]);
       if (!proj) {
@@ -89,58 +197,79 @@ router.post("/upload", resolveWorkspaceUser, upload.single("file"), async (req: 
 
     const sha256 = crypto.createHash("sha256").update(file.buffer).digest("hex");
     const safeName = `${req.user!.id}_${crypto.randomUUID().replace(/-/g, "")}.pdf`;
-    const userDir = ensureUploadDir(`user_${req.user!.id}`);
-    const filePath = path.join(userDir, safeName);
-    fs.writeFileSync(filePath, file.buffer);
-
-    const { pages, method, ocrStatus } = await extractPdfPages(filePath);
-    const summary = extractStructuredSummary(pages, file.originalname);
-    const chunks = chunkDatasheetPages(pages);
-    const now = new Date().toISOString();
-
-    const dsId = await insert(
-      `INSERT INTO datasheets (user_id, project_id, filename, original_filename, file_path, file_size, sha256, page_count, extraction_method, ocr_status, status, error_message, component_name, manufacturer, part_number, category, package, summary_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        req.user!.id,
-        projectId,
-        safeName,
-        path.basename(file.originalname),
-        filePath,
-        file.buffer.length,
-        sha256,
-        pages.length,
-        method,
-        ocrStatus,
-        chunks.length ? "ready" : "needs_ocr",
-        summary.component_name || "",
-        summary.manufacturer || "",
-        summary.part_number || "",
-        summary.category || "General IC",
-        summary.package || "",
-        JSON.stringify(summary),
-        now,
-      ]
-    );
-
-    const llm = await getLlmForUser(req.user!.id);
-    let embeddings: number[][] | null = null;
-    if (chunks.length && llm.isLlmConfigured) {
-      embeddings = await llm.embedTexts(chunks.slice(0, 32).map((c) => c.content.slice(0, 3000)));
+    let filePath = "";
+    try {
+      const userDir = ensureUploadDir(`user_${req.user!.id}`);
+      filePath = path.join(userDir, safeName);
+      fs.writeFileSync(filePath, file.buffer);
+    } catch (diskErr: any) {
+      console.warn("[ElectroDesk Upload Disk Skip]", diskErr?.message || diskErr);
     }
 
-    for (let i = 0; i < chunks.length; i++) {
-      const ch = chunks[i];
-      const emb = embeddings && i < embeddings.length ? JSON.stringify(embeddings[i]) : null;
-      await insert(
-        `INSERT INTO datasheet_extracts (datasheet_id, page_number, chunk_index, section_title, content, tokens_json, embedding_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [dsId, ch.page_number, ch.chunk_index, ch.section_title, ch.content, JSON.stringify(ch.tokens), emb, now]
-      );
+    const { pages, method, ocrStatus, error } = await extractPdfPages(file.buffer);
+    const serialized = await storeExtractedDatasheet({
+      userId: req.user!.id,
+      projectId,
+      safeName,
+      originalFilename: file.originalname || "datasheet.pdf",
+      filePath,
+      fileSize: file.buffer.length,
+      sha256,
+      pages,
+      method,
+      ocrStatus,
+      errorMessage: error || "",
+    });
+    res.status(201).json(serialized);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/upload-extracted", resolveWorkspaceUser, async (req: AuthedRequest, res, next) => {
+  try {
+    const parsed = extractedUploadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(422).json({ detail: parsed.error.issues });
+      return;
+    }
+    const projectId = parsed.data.project_id ?? null;
+    if (projectId !== null) {
+      const proj = await queryOne("SELECT id FROM projects WHERE id = ? AND user_id = ?", [projectId, req.user!.id]);
+      if (!proj) {
+        res.status(404).json({ detail: "Target project not found." });
+        return;
+      }
     }
 
-    const ds = await queryOne<Record<string, any>>("SELECT * FROM datasheets WHERE id = ?", [dsId]);
-    res.status(201).json(serializeDatasheet(ds!, true));
+    const pages: PdfPageInfo[] = parsed.data.pages;
+    const totalChars = pages.reduce((acc, p) => acc + p.text.trim().length, 0);
+    const stillEmpty = pages.filter((p) => p.text.trim().length < 30);
+    const method =
+      totalChars === 0
+        ? "scanned_needs_ocr"
+        : stillEmpty.length === 0
+        ? "text"
+        : "partial_text";
+    const ocrStatus = totalChars === 0 ? "ocr_not_configured" : "not_needed";
+    const textDigest = crypto
+      .createHash("sha256")
+      .update(pages.map((p) => p.text).join("\n"))
+      .digest("hex");
+
+    const serialized = await storeExtractedDatasheet({
+      userId: req.user!.id,
+      projectId,
+      safeName: `${req.user!.id}_${crypto.randomUUID().replace(/-/g, "")}.pdf`,
+      originalFilename: parsed.data.original_filename,
+      filePath: "",
+      fileSize: parsed.data.file_size,
+      sha256: textDigest,
+      pages,
+      method,
+      ocrStatus,
+    });
+    res.status(201).json(serialized);
   } catch (err) {
     next(err);
   }

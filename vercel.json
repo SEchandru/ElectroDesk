@@ -4,7 +4,8 @@
   "outputDirectory": "frontend/dist",
   "functions": {
     "api/index.js": {
-      "includeFiles": "{backend/dist/**,backend/node_modules/sql.js/dist/sql-wasm.wasm}"
+      "maxDuration": 30,
+      "includeFiles": "{backend/dist/**,backend/node_modules/sql.js/dist/sql-wasm.wasm,backend/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs,backend/node_modules/pdfjs-dist/standard_fonts/**,backend/node_modules/pdfjs-dist/cmaps/**}"
     }
   },
   "rewrites": [

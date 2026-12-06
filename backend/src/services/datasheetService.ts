@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
   LLMProvider,
@@ -7,6 +9,32 @@ import {
   cosineSparse,
   tokenizeTechnicalText,
 } from "./llmProvider.js";
+
+const require = createRequire(import.meta.url);
+let pdfjsAssetConfig: {
+  workerSrc: string;
+  standardFontDataUrl: string;
+  cMapUrl: string;
+} | null = null;
+
+function getPdfJsAssets() {
+  if (!pdfjsAssetConfig) {
+    const pdfjsPkgDir = path.dirname(require.resolve("pdfjs-dist/package.json"));
+    const workerPath = path.join(pdfjsPkgDir, "legacy", "build", "pdf.worker.mjs");
+    const standardFontsDir = path.join(pdfjsPkgDir, "standard_fonts");
+    const cmapsDir = path.join(pdfjsPkgDir, "cmaps");
+    const workerUrl = pathToFileURL(workerPath).href;
+    if (pdfjsLib.GlobalWorkerOptions) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+    }
+    pdfjsAssetConfig = {
+      workerSrc: workerUrl,
+      standardFontDataUrl: `${pathToFileURL(standardFontsDir).href}/`,
+      cMapUrl: `${pathToFileURL(cmapsDir).href}/`,
+    };
+  }
+  return pdfjsAssetConfig;
+}
 
 const KNOWN_MANUFACTURERS = [
   "Texas Instruments", "STMicroelectronics", "Espressif", "Microchip", "Analog Devices",
@@ -30,16 +58,22 @@ export interface DatasheetChunk {
 }
 
 export async function extractPdfPages(
-  filePath: string
-): Promise<{ pages: PdfPageInfo[]; method: string; ocrStatus: string }> {
-  const bytes = new Uint8Array(fs.readFileSync(filePath));
+  source: string | Uint8Array
+): Promise<{ pages: PdfPageInfo[]; method: string; ocrStatus: string; error?: string }> {
+  const raw = typeof source === "string" ? fs.readFileSync(source) : source;
+  const bytes = new Uint8Array(raw);
   const pages: PdfPageInfo[] = [];
+  let extractError = "";
 
   try {
+    const assets = getPdfJsAssets();
     const loadingTask = pdfjsLib.getDocument({
       data: bytes,
       useSystemFonts: true,
       disableFontFace: true,
+      standardFontDataUrl: assets.standardFontDataUrl,
+      cMapUrl: assets.cMapUrl,
+      cMapPacked: true,
       verbosity: 0,
     });
     const doc = await loadingTask.promise;
@@ -63,8 +97,10 @@ export async function extractPdfPages(
       if (currentLine.trim()) lines.push(currentLine.trim());
       pages.push({ page_number: p, text: lines.join("\n").trim(), method: "text" });
     }
-  } catch {
-    // fallback empty
+    await doc.destroy();
+  } catch (err: any) {
+    extractError = err?.message || String(err);
+    console.error("[ElectroDesk PDF Extract Error]", extractError);
   }
 
   const totalChars = pages.reduce((acc, p) => acc + p.text.length, 0);
@@ -75,7 +111,12 @@ export async function extractPdfPages(
   }
 
   if (totalChars === 0) {
-    return { pages, method: "scanned_needs_ocr", ocrStatus: "ocr_not_configured" };
+    return {
+      pages,
+      method: "scanned_needs_ocr",
+      ocrStatus: extractError ? `pdf_parse_error: ${extractError.slice(0, 120)}` : "ocr_not_configured",
+      error: extractError || undefined,
+    };
   }
   return { pages, method: "partial_text", ocrStatus: "ocr_not_configured" };
 }
@@ -193,26 +234,62 @@ export function extractStructuredSummary(
 
   const pnMatch = firstPage.match(/\b([A-Z]{2,6}[0-9]{2,5}[A-Z0-9\-]{0,10})\b/);
   const partNumber = pnMatch ? pnMatch[1] : stem;
-  const firstLines = firstPage.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 3);
-  const compName = firstLines[0]?.slice(0, 100) || partNumber;
+  const skipTitleRx =
+    /^(?:pin\s*\d+|tab\/case|\d+\.\s*(?:ground|input|output)|product\s*folder|sample|technical\s*documents|tools\s*&|support\s*&|an\s+important\s+notice|www\.|copyright|snos|slvs|ds\d+|rev\.?\s*\d)/i;
+  const candidateLines = firstPage
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 5 && !skipTitleRx.test(l) && !/^[0-9.\s-]+$/.test(l));
+  const titlePriority =
+    candidateLines.find((l) =>
+      /(regulator|microcontroller|mosfet|sensor|amplifier|converter|transceiver|driver|controller|processor)/i.test(l)
+    ) ||
+    candidateLines.find((l) => partNumber && l.includes(partNumber) && l.length > partNumber.length + 3) ||
+    candidateLines[0];
+  const compName = (titlePriority || partNumber).slice(0, 120);
 
-  const pkgHit = findWithPage(pages, [/\b(LQFP-?\d+|QFN-?\d+|TQFP-?\d+|SOIC-?\d+|SOT-?223|SOT-?23(?:-\d)?|TO-?220|TO-?252|DPAK|DIP-?\d+|UFQFPN-?\d+|WROOM|LGA-?\d+|BGA-?\d+)\b/i]);
+  const pkgPattern =
+    /\b(DDPAK\/TO-?263|TO-?263|TO-?252|TO-?220(?:AB)?|TO-?3\b|SOT-?223|SOT-?23(?:-\d)?|LQFP-?\d+|TQFP-?\d+|QFN-?\d+|DFN-?\d+|SOIC-?\d+|TSSOP-?\d+|MSOP-?\d+|WSON-?\d+|DPAK|DIP-?\d+|UFQFPN-?\d+|WROOM|LGA-?\d+|BGA-?\d+)\b/gi;
+  const pkgHits = Array.from(
+    new Set(
+      (firstPage + "\n" + (pages[3]?.text || ""))
+        .match(pkgPattern)
+        ?.map((s) => s.toUpperCase()) || []
+    )
+  ).filter((p) => !(p === "SOT-23" && firstPage.toUpperCase().includes("SOT-223")));
+  const pkgHit =
+    pkgHits.length > 0
+      ? { value: pkgHits.slice(0, 5).join(", ").slice(0, 100), page: 1, evidence: pkgHits.join(", ") }
+      : findWithPage(pages, [/\b(LQFP-?\d+|QFN-?\d+|TQFP-?\d+|SOIC-?\d+|SOT-?223|SOT-?23(?:-\d)?|TO-?220|TO-?263|TO-?252|TO-?3|DPAK|DIP-?\d+)\b/i]);
+
   const vOpHit = findWithPage(pages, [
-    /(?:operating|supply)\s+voltage[^\n:]*[:\s]+([0-9.]+\s*(?:V|mV)?\s*(?:to|-|~)\s*[0-9.]+\s*V)/i,
+    /(?:operating|supply|input)\s+voltage[^\n:]*[:\s]+([0-9.]+\s*(?:V|mV)?\s*(?:to|-|~)\s*[0-9.]+\s*V)/i,
+    /([0-9.]+\s*V?\s*[≤<=]\s*V(?:IN|DD|CC|I)\s*[≤<=]\s*[0-9.]+\s*V)/i,
     /(?:VDD|VCC|VIN)\s*(?:range|=|:)?\s*([0-9.]+\s*V?\s*(?:to|-)\s*[0-9.]+\s*V)/i,
+    /(?:accept|operate(?:\s+from)?)\s+(?:a\s+wide\s+input\s+voltage\s+)?up\s+to\s+([0-9.]+\s*V)\s*(?:of\s+input\s+voltage)?/i,
   ]);
   const vMaxHit = findWithPage(pages, [
     /(?:maximum|abs(?:olute)?\s*max)[^\n]*(?:supply|input|drain[- ]source)?\s*voltage[^\n:]*[:\s]+([0-9.]+\s*V)/i,
+    /DC\s+input\s+voltage\s+(?:up\s+to\s+)?([0-9.]+\s*V)/i,
     /V(?:DD|CC|IN|DS)\s*\(?max\)?[^\n:]*[:\s]+([0-9.]+\s*V)/i,
+    /up\s+to\s+([0-9.]+\s*V)\s+of\s+input\s+voltage/i,
   ]);
-  const iOpHit = findWithPage(pages, [/(?:operating|quiescent|supply)\s+current[^\n:]*[:\s]+([0-9.]+\s*(?:uA|mA|A))/i]);
-  const iMaxHit = findWithPage(pages, [/(?:maximum|peak|continuous)\s+(?:output|drain|supply)?\s*current[^\n:]*[:\s]+([0-9.]+\s*(?:mA|A))/i]);
-  const pHit = findWithPage(pages, [/(?:power\s+dissipation|power\s+rating)[^\n:]*[:\s]+([0-9.]+\s*(?:mW|W))/i]);
+  const iOpHit = findWithPage(pages, [
+    /(?:operating|quiescent|supply)\s+current[^\n]*?(\d+(?:\.\d+)?\s*(?:uA|µA|mA|A))\b/i,
+  ]);
+  const iMaxHit = findWithPage(pages, [
+    /(?:output\s+current\s+up\s+to|deliver\s+over|exceed)\s+([0-9.]+[- ]?A)\b/i,
+    /([0-9.]+-A)\s+(?:Fixed\s+Voltage|output\s+current)/i,
+    /(?:maximum|peak|continuous)\s+(?:output|drain|supply)?\s*current[^\n]*?(\d+(?:\.\d+)?\s*(?:mA|A))\b/i,
+  ]);
+  const pHit = findWithPage(pages, [/(?:power\s+dissipation|power\s+rating|PD\s*[≤<=])[^\n]*?(\d+(?:\.\d+)?\s*(?:mW|W))\b/i]);
   const tempHit = findWithPage(pages, [
     /(?:operating\s+(?:junction|ambient)?\s*temperature)[^\n:]*[:\s]+([\-–−]?\d+\s*°?\s*C\s*(?:to|-|~)\s*\+?\d+\s*°?\s*C)/i,
+    /([\-–−]?\d+\s*°?\s*C?\s*[≤<=]\s*T[JA]\s*[≤<=]\s*\+?\d+\s*°?\s*C)/i,
+    /Temperature\s*\(TA\)[^\n]*?(\d+\s+\d+\s*°C)/i,
     /([\-−]\s*40\s*°?\s*C\s*(?:to|-)\s*\+?\s*(?:85|105|125|150)\s*°?\s*C)/i,
   ]);
-  const pinHit = findWithPage(pages, [/(\d{1,3})[- ]?(?:pin|lead)\s+(?:package|LQFP|QFN|SOIC|DIP|SOT|TQFP)/i]);
+  const pinHit = findWithPage(pages, [/(\d{1,3})[- ]?(?:pin|lead)\s+(?:package|LQFP|QFN|SOIC|DIP|SOT|TQFP|TO-220|TO-263|DDPAK)/i]);
 
   const ifaceList = ["UART", "USART", "SPI", "I2C", "I²C", "CAN", "USB", "PWM", "ADC", "DAC", "SDIO", "Ethernet", "Wi-Fi", "Bluetooth", "BLE", "SWD", "JTAG"];
   const interfaces = ifaceList.filter((iface) =>
@@ -251,14 +328,29 @@ export function extractStructuredSummary(
     };
   } else if (category === "Voltage Regulator") {
     catSpecs = {
-      input_voltage_range: vOpHit || findWithPage(pages, [/input\s+voltage[^\n:]*[:\s]+([0-9.]+\s*V?\s*(?:to|-)\s*[0-9.]+\s*V)/i]) || notFound,
-      output_voltage: findWithPage(pages, [/output\s+voltage[^\n:]*[:\s]+([0-9.]+\s*V(?:\s*(?:to|-)\s*[0-9.]+\s*V)?)/i]) || notFound,
+      input_voltage_range:
+        vOpHit ||
+        vMaxHit ||
+        findWithPage(pages, [/input\s+voltage[^\n:]*[:\s]+([0-9.]+\s*V?\s*(?:to|-)\s*[0-9.]+\s*V)/i]) ||
+        notFound,
+      output_voltage:
+        findWithPage(pages, [
+          /Fixed\s+([0-9.-]+V(?:,\s*[0-9.-]+V)*(?:,?\s*and\s+[0-9.-]+V)?\s*Options)/i,
+          /outputs?\s+ranging\s+from\s+([0-9.]+\s*V\s+to\s+[0-9.]+\s*V)/i,
+          /output\s+voltage[^\n:]*[:\s]+([0-9.]+\s*V(?:\s*(?:to|-)\s*[0-9.]+\s*V)?)/i,
+        ]) || notFound,
       max_output_current: iMaxHit || notFound,
-      dropout_voltage: findWithPage(pages, [/dropout\s+voltage[^\n:]*[:\s]+([0-9.]+\s*(?:mV|V))/i]) || notFound,
-      quiescent_current: findWithPage(pages, [/quiescent\s+current[^\n:]*[:\s]+([0-9.]+\s*(?:uA|mA))/i]) || notFound,
-      efficiency: findWithPage(pages, [/(?:efficiency|peak\s+efficiency)[^\n:]*[:\s]+([0-9.]+\s*%)/i]) || { value: /ldo|linear/i.test(fullText) ? "Linear (Vout/Vin)" : "Not found", page: null },
-      thermal_characteristics: findWithPage(pages, [/(?:RθJA|theta\s*JA|thermal\s+resistance)[^\n:]*[:\s]+([0-9.]+\s*°?C\/W)/i]) || notFound,
-      protection_features: findWithPage(pages, [/((?:thermal\s+shutdown|current\s+limit|overcurrent|short[- ]circuit)[^\n.]{0,80})/i]) || notFound,
+      dropout_voltage: findWithPage(pages, [/dropout\s+voltage[^\n]*?(\d+(?:\.\d+)?\s*(?:mV|V))\b/i]) || notFound,
+      quiescent_current: findWithPage(pages, [/quiescent\s+current[^\n]*?(\d+(?:\.\d+)?\s*(?:uA|µA|mA))\b/i]) || notFound,
+      efficiency: findWithPage(pages, [/(?:efficiency|peak\s+efficiency)[^\n:]*[:\s]+([0-9.]+\s*%)/i]) || { value: /ldo|linear|fixed\s+voltage\s+regulator/i.test(fullText) ? "Linear (Vout/Vin)" : "Not found", page: null },
+      thermal_characteristics:
+        findWithPage(pages, [
+          /(?:RθJA|theta\s*JA|thermal\s+resistance)[^\n]*?(\d+(?:\.\d+)?\s*°?C\/W)/i,
+        ]) || notFound,
+      protection_features:
+        findWithPage(pages, [
+          /((?:Internal\s+)?(?:Thermal\s+Overload|thermal\s+shutdown|current[- ]limit(?:ing)?|overcurrent|short[- ]circuit)[^\n]{0,90})/i,
+        ]) || notFound,
       package_type: generalSpecs.package_type,
     };
   } else if (category === "MOSFET") {
@@ -292,29 +384,34 @@ export function extractStructuredSummary(
 
   for (const p of pages) {
     const lines = p.text.split(/\r?\n/);
-    if (/absolute\s+maximum\s+ratings/i.test(p.text)) {
-      for (const ln of lines) {
-        if (/(voltage|current|temperature|power|storage|esd)/i.test(ln)) {
-          absMax.push({ line: ln.trim().slice(0, 160), page: p.page_number });
-        }
+    let section: "none" | "abs" | "rec" | "elec" = "none";
+    for (const rawLn of lines) {
+      const ln = rawLn.trim();
+      if (!ln) continue;
+      if (/^(?:\d+(?:\.\d+)?\s+)?absolute\s+maximum\s+ratings\b/i.test(ln)) {
+        section = "abs";
+        continue;
       }
-      absMax = absMax.slice(0, 8);
-    }
-    if (/recommended\s+operating\s+conditions/i.test(p.text)) {
-      for (const ln of lines) {
-        if (/(voltage|current|temperature|frequency|vdd|vcc)/i.test(ln)) {
-          recOp.push({ line: ln.trim().slice(0, 160), page: p.page_number });
-        }
+      if (/^(?:\d+(?:\.\d+)?\s+)?recommended\s+operating\s+conditions\b/i.test(ln)) {
+        section = "rec";
+        continue;
       }
-      recOp = recOp.slice(0, 8);
-    }
-    if (/electrical\s+characteristics/i.test(p.text)) {
-      for (const ln of lines) {
-        if (/(v|ma|ua|ohm|mhz|khz|mv)/i.test(ln)) {
-          elecChars.push({ line: ln.trim().slice(0, 160), page: p.page_number });
-        }
+      if (/^(?:\d+(?:\.\d+)?\s+)?(?:[A-Za-z0-9\/ ]+\s+)?electrical\s+characteristics\b/i.test(ln)) {
+        section = "elec";
+        continue;
       }
-      elecChars = elecChars.slice(0, 10);
+      if (/^(?:\d+(?:\.\d+)?\s+)?(?:esd\s+ratings|thermal\s+information|typical\s+characteristics|detailed\s+description|application\s+and)\b/i.test(ln)) {
+        section = "none";
+        continue;
+      }
+
+      if (section === "abs" && absMax.length < 10 && /(voltage|current|temperature|power|storage|lead|esd)/i.test(ln) && !/^\(\d+\)/.test(ln)) {
+        absMax.push({ line: ln.slice(0, 160), page: p.page_number });
+      } else if (section === "rec" && recOp.length < 10 && /(voltage|current|temperature|frequency|vdd|vcc|vin|ta\b|tj\b)/i.test(ln) && !/^over\s+operating/i.test(ln)) {
+        recOp.push({ line: ln.slice(0, 160), page: p.page_number });
+      } else if (section === "elec" && elecChars.length < 12 && /(\bv\b|\bma\b|\bua\b|\bmv\b|\bohm\b|mhz|khz|dropout|quiescent|regulation|noise|ripple)/i.test(ln) && !/^\(\d+\)/.test(ln)) {
+        elecChars.push({ line: ln.slice(0, 160), page: p.page_number });
+      }
     }
   }
 

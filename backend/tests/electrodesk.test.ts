@@ -390,4 +390,103 @@ describe("ElectroDesk Node.js Backend End-to-End Suite", () => {
     expect(r.body.calculations.length).toBeGreaterThanOrEqual(1);
     expect(r.body.warnings[0]).toContain("3.3V");
   });
+
+  it("parses multi-page TI LM340/LM78xx voltage regulator PDFs, leading-whitespace PDFs, upload-extracted fallback, and workspace settings/saved components", async () => {
+    const lm340Pdf = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ size: "LETTER" });
+      const chunks: Buffer[] = [];
+      doc.on("data", (c) => chunks.push(Buffer.from(c)));
+      doc.on("end", () => resolve(Buffer.concat(chunks)));
+      doc.on("error", reject);
+      doc.text("Pin 1. Input");
+      doc.text("2. Ground");
+      doc.text("3. Output");
+      doc.text("TEXAS INSTRUMENTS");
+      doc.text("LM340, LM340A, LM7805, LM7812, LM7815");
+      doc.text("SNOSBT0K – FEBRUARY 2000 – REVISED JULY 2016");
+      doc.text("LM340, LM340A and LM78xx Wide VIN 1.5-A Fixed Voltage Regulators");
+      doc.text("1 Features");
+      doc.text("• Output Current up to 1.5 A");
+      doc.text("• Available in Fixed 5-V, 12-V, and 15-V Options");
+      doc.text("Device Information");
+      doc.text("LM340x LM78xx DDPAK/TO-263 (3) SOT-223 (4) TO-220 (3) TO-3 (2)");
+      doc.addPage();
+      doc.text("5 Pin Configuration and Functions");
+      doc.text("PIN NAME NO. I/O DESCRIPTION");
+      doc.text("INPUT 1 I Input voltage pin");
+      doc.text("GND 2 I/O Ground pin");
+      doc.text("OUTPUT 3 O Output voltage pin");
+      doc.addPage();
+      doc.text("6.1 Absolute Maximum Ratings");
+      doc.text("DC input voltage 35 V");
+      doc.text("Maximum junction temperature 150 °C");
+      doc.text("Storage temperature -65 150 °C");
+      doc.text("6.3 Recommended Operating Conditions");
+      doc.text("Temperature (TA) LM340A, LM340 0 125 °C");
+      doc.text("6.4 Thermal Information");
+      doc.text("RθJA Junction-to-ambient thermal resistance 23.9 44.8 62.1 39 °C/W");
+      doc.addPage();
+      doc.text("6.5 LM340A Electrical Characteristics, VO = 5 V, VI = 10 V");
+      doc.text("VO Output voltage TJ = 25°C 4.9 5 5.1 V");
+      doc.text("7.5 V <= VIN <= 20 V");
+      doc.text("IQ Quiescent current TJ = 25°C 6 mA");
+      doc.text("Dropout voltage TJ = 25°C, IO = 1 A 2 V");
+      doc.text("Peak output current TJ = 25°C 2.4 A");
+      doc.text("Internal Thermal Overload, Short-Circuit and SOA Protection");
+      doc.end();
+    });
+
+    const paddedPdf = Buffer.concat([Buffer.from("\r\n  "), lm340Pdf]);
+    const up = await request(app)
+      .post("/api/datasheets/upload")
+      .attach("file", paddedPdf, "lm340.pdf");
+    expect(up.status).toBe(201);
+    expect(up.body.page_count).toBe(4);
+    expect(up.body.manufacturer).toBe("Texas Instruments");
+    expect(up.body.part_number).toBe("LM340");
+    expect(up.body.category).toBe("Voltage Regulator");
+    expect(up.body.component_name).not.toBe("Pin 1. Input");
+    expect(up.body.summary.category_specs.input_voltage_range.value).not.toBe("Not found");
+    expect(up.body.summary.category_specs.dropout_voltage.value).toBe("2 V");
+    expect(up.body.summary.category_specs.quiescent_current.value).toBe("6 mA");
+    expect(up.body.summary.category_specs.protection_features.value).toContain("Short-Circuit");
+    expect(up.body.summary.recommended_operating_conditions.some((r: any) => r.line.includes("35 V"))).toBe(false);
+
+    const ask = await request(app)
+      .post(`/api/datasheets/${up.body.id}/ask`)
+      .send({ question: "What is the maximum input voltage and dropout voltage?" });
+    expect(ask.status).toBe(200);
+    expect(ask.body.found).toBe(true);
+    expect(ask.body.citations.length).toBeGreaterThan(0);
+
+    const upClient = await request(app)
+      .post("/api/datasheets/upload-extracted")
+      .send({
+        original_filename: "LM7805_Large.pdf",
+        file_size: 12500000,
+        pages: [
+          { page_number: 1, text: "TEXAS INSTRUMENTS LM7805 Fixed 5-V Regulator TO-220 1.5 A", method: "client_text" },
+          { page_number: 2, text: "Absolute Maximum Ratings\nDC input voltage 35 V\nDropout voltage 2 V", method: "client_text" },
+        ],
+      });
+    expect(upClient.status).toBe(201);
+    expect(upClient.body.page_count).toBe(2);
+    expect(upClient.body.part_number).toBe("LM7805");
+
+    const settingsPut = await request(app)
+      .put("/api/settings")
+      .send({ theme: "dark", unit_system: "SI", default_currency: "INR", llm_provider: "auto" });
+    expect(settingsPut.status).toBe(200);
+    expect(settingsPut.body.unit_system).toBe("SI");
+
+    const savedPost = await request(app)
+      .post("/api/saved-components")
+      .send({ part_number: "LM340T-5.0/NOPB", manufacturer: "Texas Instruments", category: "Voltage Regulator", package: "TO-220" });
+    expect(savedPost.status).toBe(201);
+    const savedList = await request(app).get("/api/saved-components");
+    expect(savedList.status).toBe(200);
+    expect(savedList.body.some((s: any) => s.part_number === "LM340T-5.0/NOPB")).toBe(true);
+    const savedDel = await request(app).delete(`/api/saved-components/${savedPost.body.id}`);
+    expect(savedDel.status).toBe(200);
+  });
 });

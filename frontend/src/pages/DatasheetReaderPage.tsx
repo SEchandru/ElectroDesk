@@ -32,6 +32,8 @@ export const DatasheetReaderPage: React.FC = () => {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [projectId, setProjectId] = useState<string>("");
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [dragActive, setDragActive] = useState(false);
 
   const [question, setQuestion] = useState("");
   const [qaHistory, setQaHistory] = useState<any[]>([]);
@@ -73,28 +75,87 @@ export const DatasheetReaderPage: React.FC = () => {
 
   const selected = datasheets.find((d) => d.id === selectedId) || null;
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const uploadWithClientExtraction = async (file: File) => {
+    const { extractPdfPagesClient } = await import("../lib/pdfExtract");
+    const pages = await extractPdfPagesClient(file);
+    return apiRequest<any>("/api/datasheets/upload-extracted", {
+      method: "POST",
+      body: JSON.stringify({
+        original_filename: file.name,
+        file_size: file.size,
+        project_id: projectId ? Number(projectId) : null,
+        pages,
+      }),
+    });
+  };
+
+  const processUploadFile = async (file: File) => {
     if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
+      const msg = "Please select a PDF datasheet (.pdf).";
+      setUploadError(msg);
+      toast(msg, "error");
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      const msg = "File exceeds the 25 MB limit.";
+      setUploadError(msg);
+      toast(msg, "error");
+      return;
+    }
+
     setUploading(true);
+    setUploadError("");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      if (projectId) fd.append("project_id", projectId);
-      const uploaded = await apiRequest<any>("/api/datasheets/upload", {
-        method: "POST",
-        body: fd,
-      });
+      let uploaded: any;
+      if (file.size > 4 * 1024 * 1024) {
+        uploaded = await uploadWithClientExtraction(file);
+      } else {
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          if (projectId) fd.append("project_id", projectId);
+          uploaded = await apiRequest<any>("/api/datasheets/upload", {
+            method: "POST",
+            body: fd,
+          });
+          if (uploaded?.error_message || (uploaded?.page_count === 0 && uploaded?.extraction_method === "scanned_needs_ocr")) {
+            try {
+              const fallback = await uploadWithClientExtraction(file);
+              if (fallback?.page_count > 0 && fallback?.extraction_method !== "scanned_needs_ocr") {
+                uploaded = fallback;
+              }
+            } catch {
+              // keep server result if scanned or client extraction also found no text
+            }
+          }
+        } catch (err: any) {
+          const msg = String(err?.message || "");
+          if (msg.includes("413") || msg.toLowerCase().includes("payload too large") || msg.toLowerCase().includes("server")) {
+            uploaded = await uploadWithClientExtraction(file);
+          } else {
+            throw err;
+          }
+        }
+      }
       toast(`Analyzed ${uploaded.original_filename} (${uploaded.page_count} pages)`, "success");
-      setDatasheets((prev) => [uploaded, ...prev]);
+      setDatasheets((prev) => [uploaded, ...prev.filter((d) => d.id !== uploaded.id)]);
       setSelectedId(uploaded.id);
       setQaHistory([]);
     } catch (err: any) {
-      toast(err.message, "error");
+      const msg = err?.message || "Failed to upload datasheet PDF.";
+      setUploadError(msg);
+      toast(msg, "error");
     } finally {
       setUploading(false);
-      e.target.value = "";
     }
+  };
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await processUploadFile(file);
   };
 
   const askQuestion = async (qText?: string) => {
@@ -167,35 +228,58 @@ export const DatasheetReaderPage: React.FC = () => {
       </div>
 
       {/* Upload bar */}
-      <Card>
-        <CardContent className="p-4 flex flex-wrap items-center gap-3">
-          <Select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            className="w-56 text-xs"
-          >
-            <option value="">Attach to Project (optional)</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
+      <Card
+        className={dragActive ? "border-sky-500 bg-sky-500/5 transition-colors" : "transition-colors"}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          const dropped = e.dataTransfer.files?.[0];
+          if (dropped && !uploading) {
+            void processUploadFile(dropped);
+          }
+        }}
+      >
+        <CardContent className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Select
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              className="w-56 text-xs"
+            >
+              <option value="">Attach to Project (optional)</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
 
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-600 transition-colors">
-            <Upload className="h-3.5 w-3.5" />
-            {uploading ? "Extracting & Indexing PDF..." : "Upload PDF Datasheet"}
-            <input
-              type="file"
-              accept=".pdf,application/pdf"
-              onChange={handleUpload}
-              disabled={uploading}
-              className="hidden"
-            />
-          </label>
-          <span className="text-[11px] text-muted-foreground">
-            Supports text-based PDFs and scanned PDFs (OCR via Tesseract when installed). Max 25 MB.
-          </span>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-600 transition-colors">
+              <Upload className="h-3.5 w-3.5" />
+              {uploading ? "Extracting & Indexing PDF..." : "Upload PDF Datasheet"}
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                onChange={handleUpload}
+                disabled={uploading}
+                className="hidden"
+              />
+            </label>
+            <span className="text-[11px] text-muted-foreground">
+              Click or drag &amp; drop a PDF datasheet here (auto-extracts client-side above 4 MB). Max 25 MB.
+            </span>
+          </div>
+          {uploadError && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div>{uploadError}</div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
